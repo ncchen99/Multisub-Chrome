@@ -12,7 +12,7 @@
 //     background.js.
 //  6. DOM fallback: when no track data was captured, work from the subtitle
 //     text Netflix renders, line by line.
-//  7. Overlay rendering, including drag-to-position.
+//  7. Overlay rendering.
 //  8. The one-time toast on the first watch page.
 //  9. Sync loop (renders the cue at video.currentTime, detects seeks).
 // 10. Navigation between episodes.
@@ -74,9 +74,6 @@
   // 1. Setup and state
   // ===========================================================================
 
-  // Must match popup.html's #bottomOffset slider min/max.
-  const DRAG_MIN_OFFSET = 0;
-  const DRAG_MAX_OFFSET = 40;
   // A jump in currentTime bigger than this between two ticks is a seek.
   const SEEK_JUMP_SEC = 20;
   // Safari unloads the background page 30 s after its last event and doesn't
@@ -196,7 +193,6 @@
     noDataHintShown: false,
     // Drag mode lives only here (not storage.local) so it can't linger
     // enabled across page reloads; the popup reads it back via get-status.
-    dragModeEnabled: false,
     // --- native
     // The first ping answered (or FIRST_PING_WAIT_MS passed without one).
     startupPingDone: false,
@@ -479,7 +475,7 @@
     state.netflixActiveBcp47 = msg.bcp47 || null;
     state.netflixActiveForced = !!msg.forced;
     state.netflixAudioBcp47 = msg.audioBcp47 || null;
-    state.lastRenderedKey = null; // the layout may change (see netflixDrawsPrimary)
+    state.lastRenderedKey = null; 
     if (!state.tracks.length) return; // onTracks() selects once the manifest arrives
     if (state.selectTimer) { selectTracks(); return; } // it was waiting for exactly this
     if (state.sourceMode !== 'auto') return; // the viewer picked a track in the popup
@@ -1237,8 +1233,8 @@
     overlay.id = 'multisub-overlay';
     overlay.setAttribute(INSTANCE_ATTR, INSTANCE_ID);
     // The upper line goes first in DOM order so #multisub-text stays the
-    // bottom-most child: its position is what bottomOffset and dragging
-    // calibrate against, in every layout.
+    // bottom-most child: its position is what bottomOffset
+    // calibrates against, in every layout.
     overlayOriginal = document.createElement('div');
     overlayOriginal.id = 'multisub-original';
     overlayText = document.createElement('div');
@@ -1248,12 +1244,7 @@
     overlay.appendChild(overlayOriginal);
     overlay.appendChild(overlayText);
     overlay.appendChild(overlayHint);
-    overlayText.addEventListener('pointerdown', onDragPointerDown);
-    overlayText.addEventListener('pointermove', onDragPointerMove);
-    overlayText.addEventListener('pointerup', onDragPointerUp);
-    overlayText.addEventListener('pointercancel', onDragPointerUp);
     applySettingsToOverlay();
-    updateDragAffordance();
   }
 
   function hexToRgba(hex, opacity) {
@@ -1287,28 +1278,11 @@
     state.lastRenderedKey = null;
   }
 
-  // Whether the line Netflix itself draws is our primary track, so the
-  // non-merged layout can leave the first line to Netflix. It isn't when
-  // Netflix's subtitles are off (or only show forced narratives), or when
-  // they're in the target language (choosePrimaryTrack then picks another
-  // track) or the viewer picked a different source track in the popup.
-  function netflixDrawsPrimary() {
-    if (state.fallback) return true; // the DOM fallback reads exactly what Netflix draws
-    // No report from Netflix's player (its private API changed): assume it
-    // shows what we picked, as before these reports existed.
-    if (!state.activeTrackReported) return true;
-    const primary = primaryTrack();
-    return !!(primary && state.netflixActiveBcp47 && !state.netflixActiveForced &&
-      MS.sameLanguage(primary.language, state.netflixActiveBcp47));
-  }
-
-  // Merged layout: Netflix's own subtitle element is hidden and we draw both
-  // lines. Annotate always replaces the original line, so it's always merged.
-  // With 雙語合併顯示 off, Netflix draws the first line, which only works
-  // while it draws the primary track; otherwise we draw both lines ourselves
-  // rather than show the target language twice or the original not at all.
+  // MultiSub always draws both lines and hides Netflix's own subtitle
+  // element, so the two never collide with Netflix's positioning (the
+  // 雙語合併顯示 switch was removed in 1.1.2; this was its default).
   function mergedLayout() {
-    return settings.mode === 'annotate' || !!settings.mergedMode || !netflixDrawsPrimary();
+    return true;
   }
 
   // Netflix's subtitles are hidden only while we have something to draw in
@@ -1480,53 +1454,6 @@
     return { top: '', bottom: original, segments: annotatedSegments(original, allowed) };
   }
 
-  // --- Drag-to-position. Only reachable while drag mode is on, since
-  // #multisub-text is pointer-events:none otherwise (overlay.css's
-  // .multisub-drag-enabled); the dragModeEnabled checks are defensive.
-  let dragState = null;
-
-  function updateDragAffordance() {
-    if (overlay) overlay.classList.toggle('multisub-drag-enabled', state.dragModeEnabled);
-  }
-
-  function onDragPointerDown(ev) {
-    if (!state.dragModeEnabled) return;
-    const container = overlay.parentElement;
-    if (!container) return;
-    const containerHeight = container.getBoundingClientRect().height;
-    if (!containerHeight) return; // avoid a NaN% offset before layout
-    ev.preventDefault();
-    overlayText.setPointerCapture(ev.pointerId);
-    dragState = {
-      pointerId: ev.pointerId,
-      startY: ev.clientY,
-      containerHeight: containerHeight,
-      startOffset: settings.bottomOffset,
-      currentValue: settings.bottomOffset
-    };
-  }
-
-  function onDragPointerMove(ev) {
-    if (!dragState || ev.pointerId !== dragState.pointerId) return;
-    // Moving the pointer down brings the subtitle closer to the bottom edge,
-    // i.e. a smaller bottomOffset, hence the minus sign.
-    const deltaPercent = ((ev.clientY - dragState.startY) / dragState.containerHeight) * 100;
-    const next = Math.max(DRAG_MIN_OFFSET, Math.min(DRAG_MAX_OFFSET, Math.round(dragState.startOffset - deltaPercent)));
-    dragState.currentValue = next;
-    overlay.style.setProperty('--multisub-bottom', next + '%');
-  }
-
-  function onDragPointerUp(ev) {
-    if (!dragState || ev.pointerId !== dragState.pointerId) return;
-    const finalValue = dragState.currentValue;
-    dragState = null;
-    // Write storage once, on release, not on every pointermove.
-    if (finalValue !== settings.bottomOffset) {
-      settings = Object.assign({}, settings, { bottomOffset: finalValue });
-      api.storage.local.set({ settings: MS.storedSettings(settings) }).catch(() => {});
-    }
-  }
-
   // ===========================================================================
   // 8. One-time toast
   // ===========================================================================
@@ -1599,7 +1526,22 @@
     card.appendChild(el('p', 'title', TEXT.toastTitle));
     card.appendChild(el('p', 'body'));
     card.appendChild(el('p', 'body hint', TEXT.toastHint));
-    const close = el('button', 'close', '×');
+    const close = el('button', 'close');
+    // Lucide "x" (ISC License), inlined: a Netflix page can't <use> the
+    // extension's sprite across origins.
+    const xIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    xIcon.setAttribute('viewBox', '0 0 24 24');
+    xIcon.setAttribute('width', '14');
+    xIcon.setAttribute('height', '14');
+    xIcon.setAttribute('fill', 'none');
+    xIcon.setAttribute('stroke', 'currentColor');
+    xIcon.setAttribute('stroke-width', '2');
+    xIcon.setAttribute('stroke-linecap', 'round');
+    xIcon.setAttribute('aria-hidden', 'true');
+    const xPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    xPath.setAttribute('d', 'M18 6 6 18M6 6l12 12');
+    xIcon.appendChild(xPath);
+    close.appendChild(xIcon);
     close.type = 'button';
     close.setAttribute('aria-label', TEXT.toastClose);
     close.addEventListener('click', hideToast);
@@ -1932,8 +1874,7 @@
         secondState: state.secondState,
         engineActive: state.engine ? state.engine.active || null : null,
         // A mode restored from state.kept has no job.
-        jobKind: state.job ? state.job.kind : state.itemsKind,
-        dragMode: state.dragModeEnabled
+        jobKind: state.job ? state.job.kind : state.itemsKind
       });
     } else if (msg.type === 'set-track') {
       state.sourceMode = 'manual';
@@ -1954,10 +1895,6 @@
       if (msg.bottomOffset != null && Number.isFinite(Number(msg.bottomOffset))) patch.bottomOffset = Number(msg.bottomOffset);
       settings = Object.assign({}, settings, patch);
       applySettingsToOverlay();
-      sendResponse({ ok: true });
-    } else if (msg.type === 'set-drag-mode') {
-      state.dragModeEnabled = !!msg.enabled;
-      updateDragAffordance();
       sendResponse({ ok: true });
     } else if (msg.type === 'engine-changed') {
       // The popup saw the engine change (it is set up in the app): refresh

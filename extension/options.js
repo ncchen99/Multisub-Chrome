@@ -1,5 +1,6 @@
-// MultiSub for Chrome — Minimalist Options, Styles, Vocabulary & About Dashboard.
-// Loaded after shared.js, lib/language-names.js, lib/config.js, lib/cloud-llm.js.
+// MultiSub for Chrome — Options, Styles, Vocabulary & About.
+// Loaded after shared.js, lib/language-names.js, lib/config.js, lib/cloud-llm.js, ui-select.js.
+// Icons come from icons/lucide-sprite.svg (Lucide, ISC License).
 'use strict';
 
 // Single top-level constant for easy editing.
@@ -25,13 +26,11 @@ const STYLE_PRESETS = [
   {
     id: 'classic',
     name: '經典雙語',
-    desc: '平衡清晰白字與半透黑底',
     styles: Object.assign({}, MS.DEFAULT_STYLES)
   },
   {
     id: 'minimal',
     name: '極簡純白',
-    desc: '無底框純白字，清爽不擋畫面',
     styles: {
       textColor: '#ffffff',
       backgroundColor: '#000000',
@@ -46,7 +45,6 @@ const STYLE_PRESETS = [
   {
     id: 'cinema',
     name: '電影院',
-    desc: '柔和暖金襯線字體與影院底色',
     styles: {
       textColor: '#ffd966',
       backgroundColor: '#000000',
@@ -61,7 +59,6 @@ const STYLE_PRESETS = [
   {
     id: 'focus',
     name: '學習專注',
-    desc: '高對比粗體深底，生字標註最清楚',
     styles: {
       textColor: '#ffffff',
       backgroundColor: '#0b1020',
@@ -89,7 +86,8 @@ const state = {
   selectedLevel: 'ALL',
   vocabSearch: '',
   vocabPollTimer: null,
-  cacheEntries: []
+  cacheEntries: [],
+  engineView: null // 'hosted' | 'byok': which engine option is shown
 };
 
 async function send(msg) {
@@ -105,6 +103,17 @@ function el(tag, className, text) {
   if (className) node.className = className;
   if (text != null) node.textContent = text;
   return node;
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function icon(name, className) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'icon' + (className ? ' ' + className : ''));
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(SVG_NS, 'use');
+  use.setAttribute('href', 'icons/lucide-sprite.svg#' + name);
+  svg.appendChild(use);
+  return svg;
 }
 
 function option(value, label) {
@@ -161,14 +170,146 @@ async function savePrefs(patch) {
 }
 
 function syncPrefControls() {
-  $('genMode').value = state.settings.mode;
+  for (const b of document.querySelectorAll('#genMode [role=radio]')) {
+    const on = b.dataset.mode === state.settings.mode;
+    b.setAttribute('aria-checked', on ? 'true' : 'false');
+    b.tabIndex = on ? 0 : -1;
+  }
+  $('genLevelRow').hidden = state.settings.mode !== 'annotate';
   $('genTargetLang').value = state.settings.targetLang;
   $('genAnnotateLevel').value = state.settings.annotateLevel;
 }
 
-function renderWelcomeTip() {
-  const completed = !!(state.engineData && state.engineData.onboardingCompleted);
-  $('welcomeTip').hidden = completed;
+// ---------------------------------------------------------------------------
+// Subtitle mode: three choices, each with a tiny subtitle preview
+// ---------------------------------------------------------------------------
+const MODE_PREVIEWS = {
+  netflix: { badge: null, lines: [['Where are you going?'], ['你要去哪裡？']] },
+  translate: { badge: ['sparkles', 'AI'], lines: [['Where are you going?'], ['你要去哪裡？']] },
+  annotate: { badge: null, lines: [['That was a ', { mark: 'reckless', gloss: '魯莽的' }, ' move.']] }
+};
+const MODE_TEXT = {
+  netflix: { title: 'Netflix 雙語', desc: '疊上官方字幕，不用 AI' },
+  translate: { title: 'AI 翻譯', desc: '每部片都能有雙語字幕' },
+  annotate: { title: '生字標註', desc: '在難字旁標上意思' }
+};
+
+function buildModePicker() {
+  const group = $('genMode');
+  group.textContent = '';
+  for (const m of MS.MODES) {
+    const preview = MODE_PREVIEWS[m.id] || MODE_PREVIEWS.netflix;
+    const text = MODE_TEXT[m.id] || { title: m.label, desc: m.desc };
+    const btn = el('button', 'mode-option');
+    btn.type = 'button';
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-checked', 'false');
+    btn.dataset.mode = m.id;
+
+    const screen = el('span', 'mode-screen');
+    screen.setAttribute('aria-hidden', 'true');
+    if (preview.badge) {
+      const badge = el('span', 'mode-badge');
+      badge.appendChild(icon(preview.badge[0]));
+      badge.appendChild(document.createTextNode(preview.badge[1]));
+      screen.appendChild(badge);
+    }
+    preview.lines.forEach((parts, i) => {
+      const line = el('span', 'mode-line' + (i ? ' second' : ''));
+      for (const part of parts) {
+        if (typeof part === 'string') { line.appendChild(document.createTextNode(part)); continue; }
+        line.appendChild(el('mark', null, part.mark));
+        line.appendChild(el('span', 'gloss', part.gloss));
+      }
+      screen.appendChild(line);
+    });
+    btn.appendChild(screen);
+
+    const body = el('span', 'mode-text');
+    body.appendChild(el('span', 'mode-title', text.title));
+    body.appendChild(el('span', 'mode-desc', text.desc));
+    btn.appendChild(body);
+    const check = el('span', 'mode-check');
+    check.setAttribute('aria-hidden', 'true');
+    check.appendChild(icon('check'));
+    btn.appendChild(check);
+
+    btn.addEventListener('click', () => {
+      if (state.settings.mode !== m.id) savePrefs({ mode: m.id });
+    });
+    group.appendChild(btn);
+  }
+  bindRadioKeys(group, (b) => b.click());
+}
+
+// Arrow keys move between radios and select (WAI-ARIA radio group).
+function bindRadioKeys(group, activate) {
+  group.addEventListener('keydown', (e) => {
+    const radios = Array.from(group.querySelectorAll('[role=radio]')).filter((r) => !r.disabled);
+    const i = radios.indexOf(document.activeElement);
+    if (i < 0) return;
+    let next = -1;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (i + 1) % radios.length;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (i - 1 + radios.length) % radios.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = radios.length - 1;
+    if (next < 0) return;
+    e.preventDefault();
+    radios[next].focus();
+    activate(radios[next]);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// First-run consent dialog (H-3): agree → built-in AI; decline → BYOK only
+// ---------------------------------------------------------------------------
+function hostedConsented() {
+  return !!(state.engineData && state.engineData.hostedConsent);
+}
+
+function openConsentDialog() {
+  const dlg = $('consentDialog');
+  if (dlg.open) return;
+  dlg.showModal();
+  $('consentAgreeBtn').focus();
+}
+
+function maybeShowFirstRunConsent() {
+  const d = state.engineData;
+  if (!d || d.hostedConsent || d.hostedDeclined) return;
+  openConsentDialog();
+}
+
+async function onConsentAgree() {
+  const btn = $('consentAgreeBtn');
+  btn.disabled = true;
+  try {
+    const switchToHosted = !!state.consentFromGate;
+    const res = switchToHosted
+      ? await send({ type: 'engine-use-hosted', consentAccepted: true })
+      : await send({ type: 'hosted-consent' });
+    if (!res || !res.ok) {
+      showHostedTestResult('err', '無法儲存：' + ((res && res.detail) || MS.errorText(res && res.error)));
+      return;
+    }
+    $('consentDialog').close('agree');
+    state.engineView = 'hosted';
+    await refreshEngine();
+    registerSignalsAndFetchQuota();
+  } finally {
+    btn.disabled = false;
+    state.consentFromGate = false;
+  }
+}
+
+async function onConsentDecline() {
+  const res = await send({ type: 'hosted-decline' });
+  $('consentDialog').close('decline');
+  state.consentFromGate = false;
+  if (res && res.ok) {
+    state.engineView = 'byok';
+    await refreshEngine();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -183,89 +324,90 @@ function currentConsentKey() {
   return MSConfig.consentKey(provider, $('aiBaseUrl').value.trim());
 }
 
-function updateEngineHeaderPill() {
-  const eng = state.engineData && state.engineData.engine;
+// Status only for problems: nothing shows while the engine works.
+function setPill(text) {
   const pill = $('engineStatusPill');
+  pill.hidden = !text;
+  $('engineStatusText').textContent = text || '';
   const dot = $('navEngineDot');
-  const badge = $('hostedActiveBadge');
-  const switchBtn = $('switchToHostedBtn');
-
-  $('hostedConsentBox').hidden = !(eng && eng.active === 'hosted' && eng.needsConsent);
-  if (eng && eng.active === 'hosted' && eng.needsConsent) {
-    pill.className = 'status-pill warn';
-    $('engineStatusText').textContent = '免費內建 AI · 等待你同意後啟用';
-    dot.hidden = false;
-    dot.className = 'nav-dot warn';
-    badge.className = 'hero-badge byok';
-    badge.textContent = '尚未啟用';
-    switchBtn.hidden = true;
-  } else if (eng && eng.active === 'hosted') {
-    pill.className = 'status-pill ok';
-    $('engineStatusText').textContent = '免費內建 AI · 運作中';
-    dot.hidden = false;
-    dot.className = 'nav-dot';
-    badge.className = 'hero-badge ok';
-    badge.textContent = '運作中';
-    switchBtn.hidden = true;
-  } else if (eng && eng.active === 'cloud') {
-    pill.className = 'status-pill ok';
-    const label = [eng.providerName || eng.provider, eng.model].filter(Boolean).join(' · ');
-    $('engineStatusText').textContent = '自備金鑰：' + label;
-    dot.hidden = false;
-    dot.className = 'nav-dot';
-    badge.className = 'hero-badge byok';
-    badge.textContent = '目前使用自備金鑰';
-    switchBtn.hidden = false;
-  } else {
-    pill.className = 'status-pill warn';
-    $('engineStatusText').textContent = '自備 AI 引擎尚未就緒';
-    dot.hidden = false;
-    dot.className = 'nav-dot warn';
-    badge.className = 'hero-badge byok';
-    badge.textContent = '未啟用';
-    switchBtn.hidden = false;
-  }
+  dot.hidden = !text;
+  dot.className = 'nav-dot warn';
 }
 
-function renderQuotaCard() {
-  const q = state.quota;
-  const summary = $('quotaSummaryText');
-  const resetHint = $('quotaResetHint');
-  const bar = $('quotaProgressBar');
-  const fill = $('quotaBarFill');
+function updateEngineHeaderPill() {
+  const eng = state.engineData && state.engineData.engine;
+  const consented = hostedConsented();
+  const hostedActive = !!(eng && eng.active === 'hosted');
+  const byokActive = !!(eng && eng.active === 'cloud');
 
-  if (!q || typeof q.limit !== 'number') {
-    summary.textContent = '今日免費額度：每日 6 點（可看 6 集影集 或 3 部電影）';
-    resetHint.textContent = '';
-    fill.style.width = '100%';
-    fill.className = 'quota-bar-fill';
+  if (hostedActive && !consented) setPill('內建 AI 需要先同意使用條款');
+  else if (!hostedActive && !byokActive) setPill('還沒設定 AI 引擎：同意內建 AI，或填入自己的金鑰');
+  else setPill('');
+
+  $('hostedActiveBadge').hidden = !(hostedActive && consented);
+  $('byokActiveBadge').hidden = !byokActive;
+
+  // Built-in AI stays locked until the user agrees to the data notice.
+  const hostedOpt = document.querySelector('.engine-option[data-engine="hosted"]');
+  hostedOpt.classList.toggle('locked', !consented);
+  $('hostedConsentGateBtn').hidden = consented;
+  $('engineOptHosted').setAttribute('aria-disabled', consented ? 'false' : 'true');
+
+  if (!state.engineView || (state.engineView === 'hosted' && !consented)) {
+    state.engineView = consented && !byokActive && !(eng && eng.kind === 'cloud') ? 'hosted' : 'byok';
+  }
+  renderEngineView();
+}
+
+function renderEngineView() {
+  const view = state.engineView || 'hosted';
+  const eng = state.engineData && state.engineData.engine;
+  $('engineOptHosted').setAttribute('aria-checked', view === 'hosted' ? 'true' : 'false');
+  $('engineOptByok').setAttribute('aria-checked', view === 'byok' ? 'true' : 'false');
+  $('engineOptHosted').tabIndex = view === 'hosted' ? 0 : -1;
+  $('engineOptByok').tabIndex = view === 'byok' ? 0 : -1;
+  $('hostedPanel').hidden = view !== 'hosted';
+  $('byokPanel').hidden = view !== 'byok';
+  $('switchToHostedBtn').hidden = !(view === 'hosted' && eng && eng.active !== 'hosted');
+}
+
+function selectEngineView(view) {
+  if (view === 'hosted' && !hostedConsented()) {
+    state.consentFromGate = true;
+    openConsentDialog();
     return;
   }
+  state.engineView = view;
+  renderEngineView();
+}
 
-  const limit = Math.max(1, q.limit);
-  const remaining = Math.max(0, Math.min(limit, Number(q.remaining) || 0));
-  const episodesLeft = typeof q.episodesLeft === 'number' ? q.episodesLeft : remaining;
-  const moviesLeft = typeof q.moviesLeft === 'number' ? q.moviesLeft : Math.floor(remaining / 2);
-
-  summary.textContent = '今日免費額度：剩餘 ' + remaining + ' / ' + limit +
-    ' 點（可看 ' + episodesLeft + ' 集影集 或 ' + moviesLeft + ' 部電影）';
-
-  if (q.resetAt) {
-    try {
-      const t = new Date(q.resetAt);
-      if (!Number.isNaN(t.getTime())) {
-        resetHint.textContent = '下次重置：' + t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      }
-    } catch (e) { resetHint.textContent = ''; }
-  } else {
-    resetHint.textContent = '';
+// Share of today's free credits used: green, red once it reaches 100%.
+function renderQuotaCard() {
+  const q = state.quota;
+  const box = $('quotaBox');
+  const bar = $('quotaProgressBar');
+  const fill = $('quotaBarFill');
+  if (!q || typeof q.limit !== 'number' || q.limit <= 0 || typeof q.remaining !== 'number') {
+    $('quotaSummaryText').textContent = '';
+    $('quotaResetHint').textContent = '';
+    fill.style.width = '0%';
+    box.classList.remove('full');
+    bar.setAttribute('aria-valuenow', '0');
+    return;
   }
-
-  const pct = Math.round((remaining / limit) * 100);
-  bar.setAttribute('aria-valuemax', String(limit));
-  bar.setAttribute('aria-valuenow', String(remaining));
+  const used = Math.max(0, Math.min(q.limit, q.limit - q.remaining));
+  const pct = Math.round((used / q.limit) * 100);
+  $('quotaSummaryText').textContent = '已用 ' + pct + '%';
+  bar.setAttribute('aria-valuenow', String(pct));
+  bar.setAttribute('aria-valuetext', '已用 ' + pct + '%');
   fill.style.width = pct + '%';
-  fill.className = 'quota-bar-fill' + (remaining === 0 ? ' empty' : remaining <= 2 ? ' low' : '');
+  box.classList.toggle('full', pct >= 100);
+  let reset = '';
+  try {
+    const t = q.resetAt ? new Date(q.resetAt) : null;
+    if (t && !Number.isNaN(t.getTime())) reset = t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' 重置。';
+  } catch (e) { /* ignore */ }
+  $('quotaResetHint').textContent = reset;
 }
 
 function showHostedTestResult(cls, text) {
@@ -279,7 +421,7 @@ async function onHostedTest() {
   const btn = $('hostedTestBtn');
   btn.disabled = true;
   btn.textContent = '測試中…';
-  showHostedTestResult('info', '正在連線至 MultiSub 免費 AI 服務…');
+  showHostedTestResult('info', '連線中…');
   try {
     const res = await send({ type: 'hosted-test', targetLang: state.settings.targetLang || 'zh-TW' });
     if (!res || !res.ok) {
@@ -291,7 +433,7 @@ async function onHostedTest() {
       state.quota = res.quota;
       renderQuotaCard();
     }
-    showHostedTestResult('ok', '連線正常！（回應時間 ' + res.latencyMs + ' ms，試譯：「' + res.sample + '」）');
+    showHostedTestResult('ok', '連線正常（回應時間 ' + res.latencyMs + ' ms，試譯：「' + res.sample + '」）');
   } finally {
     btn.disabled = false;
     btn.textContent = '測試連線';
@@ -316,30 +458,12 @@ async function onHostedRefreshQuota() {
   }
 }
 
-async function onHostedConsent() {
-  const btn = $('hostedConsentBtn');
-  btn.disabled = true;
-  try {
-    const res = await send({ type: 'hosted-consent' });
-    if (res && res.ok) {
-      showHostedTestResult('ok', '已啟用 MultiSub 免費內建 AI。打開 Netflix 影片就能使用。');
-      await refreshEngine();
-      send({ type: 'hosted-refresh-quota' }).then((q) => {
-        if (q && q.ok && q.quota) { state.quota = q.quota; renderQuotaCard(); }
-      }).catch(() => {});
-    } else {
-      showHostedTestResult('err', '無法儲存：' + ((res && res.detail) || MS.errorText(res && res.error)));
-    }
-  } finally {
-    btn.disabled = false;
-  }
-}
-
 async function onSwitchToHosted() {
   const res = await send({ type: 'engine-use-hosted' });
   if (res && res.ok) {
     if (res.quota) state.quota = res.quota;
-    showHostedTestResult('ok', '已切回 MultiSub 免費內建 AI。');
+    showHostedTestResult('ok', '已改用內建 AI。');
+    state.engineView = 'hosted';
     await refreshEngine();
   }
 }
@@ -367,7 +491,7 @@ function renderProviderFields(resetModelFromSaved) {
   const hasKey = !!(data.hasKeys && data.hasKeys[provider]);
   const savedHint = $('savedKeyHint');
   if (hasKey) {
-    savedHint.textContent = '已儲存 ' + info.displayName + ' 的 API Key。留空將沿用已儲存的 Key，或貼上新 Key 覆蓋。';
+    savedHint.textContent = '已儲存 ' + info.displayName + ' 的 API Key。留空就沿用，貼上新的會覆蓋。';
     savedHint.hidden = false;
   } else {
     savedHint.hidden = true;
@@ -403,7 +527,7 @@ function populateModelPicker(provider, preferredModel) {
     }
   }
 
-  select.appendChild(option(CUSTOM_MODEL_OPTION, '手動輸入模型 ID…'));
+  select.appendChild(option(CUSTOM_MODEL_OPTION, '自行輸入模型 ID…'));
 
   const target = (prevValue || '').trim() || info.defaultModel || '';
   if (provider === 'custom') {
@@ -467,7 +591,7 @@ function updateConsentUI() {
     ? (baseUrl ? '你填的 API 網址（' + baseUrl + '）' : '你填的 API 網址')
     : info.displayName;
   $('aiConsentText').textContent =
-    '我同意使用 AI 翻譯、生字標註或生詞本時，由瀏覽器將字幕文字直接傳送給 ' + recipient + '。';
+    '我同意由瀏覽器把字幕文字直接送給 ' + recipient + ' 處理。';
 
   const consentMap = (state.engineData && state.engineData.cloudConsent) || {};
   const key = currentConsentKey();
@@ -554,7 +678,7 @@ async function onTestAndSave() {
       return;
     }
     $('aiApiKey').value = '';
-    showTestResult('ok', '測試通過並已儲存！（回應時間 ' + res.latencyMs + ' ms，試譯：「' + res.sample + '」）');
+    showTestResult('ok', '測試通過，已儲存（回應時間 ' + res.latencyMs + ' ms，試譯：「' + res.sample + '」）');
     await refreshEngine();
   } finally {
     btn.disabled = false;
@@ -628,7 +752,6 @@ async function refreshEngine() {
   state.engineData = res;
   if (res.quota) state.quota = res.quota;
   if (res.hostedUsage) state.hostedUsage = res.hostedUsage;
-  renderWelcomeTip();
   updateEngineHeaderPill();
   renderQuotaCard();
   if (firstLoad && res.cloud && res.cloud.provider) {
@@ -694,7 +817,6 @@ function buildStylePresets() {
 
     btn.appendChild(swatch);
     btn.appendChild(el('span', 'preset-name', preset.name));
-    btn.appendChild(el('span', 'preset-desc', preset.desc));
     btn.addEventListener('click', () => updateStyle(Object.assign({}, preset.styles)));
     grid.appendChild(btn);
   }
@@ -931,7 +1053,7 @@ function renderVocabDetail(ep) {
   const cardsEl = $('vocabWordCards');
   cardsEl.textContent = '';
   if (!words.length) {
-    cardsEl.appendChild(el('div', 'empty-state', '沒有符合篩選條件的單字。'));
+    cardsEl.appendChild(el('p', 'hint', '沒有符合條件的單字。'));
     return;
   }
 
@@ -948,12 +1070,17 @@ function renderVocabDetail(ep) {
     top.appendChild(el('span', 'cefr-pill cefr-' + knownLv, lv || '?'));
 
     const tools = el('div', 'word-card-tools');
-    const speakWordBtn = el('button', 'icon-btn', '🔊 發音');
+    const speakWordBtn = el('button', 'icon-btn');
+    speakWordBtn.appendChild(icon('volume-2'));
     speakWordBtn.type = 'button';
-    speakWordBtn.title = '播放單字發音';
+    speakWordBtn.title = '播放發音';
+    speakWordBtn.setAttribute('aria-label', '播放 ' + (w.lemma || w.word) + ' 的發音');
     speakWordBtn.addEventListener('click', () => speakText(w.lemma || w.word));
-    const delBtn = el('button', 'icon-btn danger', '刪除');
+    const delBtn = el('button', 'icon-btn danger');
+    delBtn.appendChild(icon('trash-2'));
     delBtn.type = 'button';
+    delBtn.title = '刪除';
+    delBtn.setAttribute('aria-label', '刪除 ' + (w.lemma || w.word));
     delBtn.addEventListener('click', async () => {
       await send({ type: 'vocab-delete-word', movieId: ep.movieId, lemma: w.lemma || w.word });
       refreshVocab();
@@ -967,12 +1094,14 @@ function renderVocabDetail(ep) {
     if (w.definitionEn) card.appendChild(el('p', 'word-def', w.definitionEn));
 
     if (w.example) {
-      const exBox = el('div', 'word-example-box');
+      const exBox = el('div', 'word-example');
       const exRow = el('div', 'word-example-row');
       exRow.appendChild(el('p', 'word-example-en', w.example));
-      const speakExBtn = el('button', 'icon-btn', '🔊');
+      const speakExBtn = el('button', 'icon-btn');
+      speakExBtn.appendChild(icon('volume-2'));
       speakExBtn.type = 'button';
-      speakExBtn.title = '播放例句發音';
+      speakExBtn.title = '播放例句';
+      speakExBtn.setAttribute('aria-label', '播放例句');
       speakExBtn.addEventListener('click', () => speakText(w.example));
       exRow.appendChild(speakExBtn);
       exBox.appendChild(exRow);
@@ -1049,9 +1178,9 @@ function renderCache() {
   const entries = state.cacheEntries || [];
   const totalBytes = entries.reduce((sum, e) => sum + (e.bytes || 0), 0);
   const label = entries.length
-    ? entries.length + ' 筆快取 · 共 ' + formatBytes(totalBytes)
-    : '0 筆快取';
-  $('cacheSummary').textContent = label;
+    ? entries.length + ' 筆 · ' + formatBytes(totalBytes)
+    : '0 筆';
+  $('cacheSummary').textContent = entries.length ? '共 ' + label : '';
   $('cacheSummaryPill').textContent = label;
   $('clearAllCacheBtn').disabled = !entries.length;
   $('cacheEmptyState').hidden = entries.length > 0;
@@ -1068,7 +1197,7 @@ function renderCache() {
   }
 
   for (const [series, rows] of bySeries.entries()) {
-    const card = el('div', 'cache-series-card');
+    const card = el('div', 'cache-series');
     card.appendChild(el('div', 'cache-series-head', series));
     for (const r of rows) {
       const row = el('div', 'cache-row');
@@ -1133,9 +1262,9 @@ function renderAboutUsage() {
   $('usageTotalCost').textContent = cost.full;
 
   $('usageSummarySentence').textContent =
-    '自開始使用以來，MultiSub 免費 AI 已為你處理了 ' + lines.toLocaleString() +
-    ' 句字幕（' + episodes.toLocaleString() + ' 部影片），累計約消耗 ' +
-    cost.usdText + '（' + cost.twdText + '）的 AI 費用。';
+    'MultiSub 免費 AI 已為你處理了 ' + lines.toLocaleString() +
+    ' 句字幕，共 ' + episodes.toLocaleString() + ' 部影片，AI 費用約 ' +
+    cost.usdText + '（' + cost.twdText + '）。';
 }
 
 async function refreshAboutUsage() {
@@ -1151,7 +1280,7 @@ async function refreshAboutUsage() {
 // Init & Wiring
 // ---------------------------------------------------------------------------
 function populateStaticOptions() {
-  for (const m of MS.MODES) $('genMode').appendChild(option(m.id, m.label));
+  buildModePicker();
   for (const l of MS.LANGUAGES) $('genTargetLang').appendChild(option(l.code, l.label));
   for (const lv of MS.LEVELS) $('genAnnotateLevel').appendChild(option(lv.id, lv.label));
   for (const id of MSCloudLLM.PROVIDER_IDS) {
@@ -1161,6 +1290,7 @@ function populateStaticOptions() {
   for (const f of FONT_OPTIONS) $('styleFontFamily').appendChild(option(f.css, f.title));
 
   buildStylePresets();
+  MSSelect.enhanceAll(document);
 
   $('previewLinePrimary').textContent = "I never thought I'd see you\nagain after everything that happened.";
   $('previewLineSecond').textContent = '沒想到經歷了那些事之後\n我還能再次見到你。';
@@ -1186,19 +1316,24 @@ function bindEvents() {
     api.tabs.create({ url: 'https://www.netflix.com/' }).catch(() => {});
   });
 
-  // Compact welcome tip
-  $('welcomeOpenNetflix').addEventListener('click', async () => {
-    await send({ type: 'onboarding-complete' });
-    $('welcomeTip').hidden = true;
-    api.tabs.create({ url: 'https://www.netflix.com/' }).catch(() => {});
+  // Consent dialog (first run, or the 「需要先同意使用條款」 button)
+  $('consentAgreeBtn').addEventListener('click', onConsentAgree);
+  $('consentDeclineBtn').addEventListener('click', onConsentDecline);
+  $('consentDialog').addEventListener('close', () => { state.consentFromGate = false; });
+  $('hostedConsentGateBtn').addEventListener('click', () => {
+    state.consentFromGate = true;
+    openConsentDialog();
   });
-  $('welcomeDismissBtn').addEventListener('click', async () => {
-    await send({ type: 'onboarding-complete' });
-    $('welcomeTip').hidden = true;
+
+  // Engine choice
+  $('engineOptHosted').addEventListener('click', () => selectEngineView('hosted'));
+  $('engineOptByok').addEventListener('click', () => selectEngineView('byok'));
+  bindRadioKeys(document.querySelector('.engine-picker'), (b) => {
+    if (b.id === 'engineOptHosted' && !hostedConsented()) return;
+    b.click();
   });
 
   // General prefs
-  $('genMode').addEventListener('change', (e) => savePrefs({ mode: e.target.value }));
   $('genTargetLang').addEventListener('change', (e) => savePrefs({ targetLang: e.target.value }));
   $('genAnnotateLevel').addEventListener('change', (e) => savePrefs({ annotateLevel: e.target.value }));
 
@@ -1206,7 +1341,6 @@ function bindEvents() {
   $('hostedTestBtn').addEventListener('click', onHostedTest);
   $('hostedRefreshQuotaBtn').addEventListener('click', onHostedRefreshQuota);
   $('switchToHostedBtn').addEventListener('click', onSwitchToHosted);
-  $('hostedConsentBtn').addEventListener('click', onHostedConsent);
 
   // BYOK drawer
   $('aiProvider').addEventListener('change', () => {
@@ -1223,7 +1357,10 @@ function bindEvents() {
     const input = $('aiApiKey');
     const showing = input.type === 'text';
     input.type = showing ? 'password' : 'text';
-    $('toggleKeyVisibility').textContent = showing ? '顯示' : '隱藏';
+    const btn = $('toggleKeyVisibility');
+    btn.setAttribute('aria-pressed', showing ? 'false' : 'true');
+    btn.setAttribute('aria-label', showing ? '顯示 API Key' : '隱藏 API Key');
+    btn.querySelector('use').setAttribute('href', 'icons/lucide-sprite.svg#' + (showing ? 'eye' : 'eye-off'));
   });
   $('aiModelSelect').addEventListener('change', () => {
     $('aiModelCustom').hidden = $('aiModelSelect').value !== CUSTOM_MODEL_OPTION;
@@ -1330,6 +1467,7 @@ async function init() {
 
   const route = resolveHashRoute();
   showTab(route.tab, { openCache: route.openCache });
+  maybeShowFirstRunConsent();
   registerSignalsAndFetchQuota();
 }
 

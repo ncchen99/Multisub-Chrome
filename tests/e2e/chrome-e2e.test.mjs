@@ -1,15 +1,18 @@
-// Real Chrome end-to-end suite for MultiSub for Chrome v1.1.1.
+// Real Chrome end-to-end suite for MultiSub for Chrome v1.1.2.
 //
 //   node tests/e2e/chrome-e2e.test.mjs
 //
 // Zero dependencies: Node 24's built-in WebSocket speaks the Chrome DevTools
 // Protocol to a real Google Chrome with the unpacked extension loaded.
 // Covers:
-//   - Built-in Free Hosted AI out of the box (live /v1/register, /v1/test, /v1/translate)
+//   - First-run consent dialog: decline -> BYOK only (built-in locked behind
+//     「需要先同意使用條款」), then agree -> built-in AI (live /v1/test, /v1/translate)
+//   - Subtitle mode three-way picker, custom dropdown keyboard + ARIA, quota meter
+//   - E2E_SHOTS=<dir> saves screenshots of the settings page and popup (light + dark)
 //   - Minimalist 3-tab + #about UI (usage cost stats & Buy Me a Coffee link)
-//   - Minimalist Popup (3 modes + live Free AI quota chip)
+//   - Flat popup (3 modes, quota meter, size & position sliders, no 已就緒 label)
 //   - Styles presets & collapsed #advancedStyles
-//   - Collapsed #advancedByok BYOK flow (using $ANTHROPIC_API_KEY or .env if present)
+//   - 自備金鑰 option BYOK flow (using $ANTHROPIC_API_KEY or .env if present)
 //   - Translate, Annotate, Vocab extraction, and #cache hash compatibility
 //   - ZERO service worker errors, ZERO page console errors, ZERO CSP violations.
 //
@@ -18,6 +21,7 @@
 //   ANTHROPIC_API_KEY  API key (default: read from /Users/ncchen/Documents/Multisub/.env)
 //   E2E_HEADED=1       show the browser window (default: --headless=new)
 //   E2E_KEEP_PROFILE=1 keep the temp profile for debugging
+//   E2E_SHOTS=<dir>    save UI screenshots there
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -44,6 +48,8 @@ const MOVIE_ID = 'e2e-81234567';
 const VOCAB_MOVIE_ID = 'e2e-vocab-1';
 const SERIES = 'MultiSub E2E';
 const EXPECTED_SUPPORT_URL = 'https://buymeacoffee.com/ncchen';
+const SHOTS = process.env.E2E_SHOTS || '';
+const VERSION = '1.1.2';
 
 // ---------------------------------------------------------------------------
 // Environment discovery
@@ -267,6 +273,37 @@ class Session {
     })()`);
     if (!ok) throw new Error('type: cannot focus ' + selector);
     await this.send('Input.insertText', { text });
+  }
+
+  /** A trusted key press (keydown + keyup) on whatever has focus. */
+  async press(key) {
+    const codes = { ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Escape: 27, Home: 36, End: 35, Tab: 9, ' ': 32 };
+    const base = { key, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode: codes[key] || 0, nativeVirtualKeyCode: codes[key] || 0 };
+    await this.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base });
+    if (key === 'Enter') await this.send('Input.dispatchKeyEvent', { type: 'char', text: '\r', ...base });
+    await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+  }
+
+  /** Saves a screenshot to E2E_SHOTS (no-op without it). `full` captures the whole page. */
+  async shot(name, { full = false, dark = false, width, height } = {}) {
+    if (!SHOTS) return null;
+    await this.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
+    if (width) await this.send('Emulation.setDeviceMetricsOverride', { width, height: height || 800, deviceScaleFactor: 2, mobile: false });
+    await sleep(350);
+    const params = { format: 'png' };
+    if (full) {
+      const m = await this.send('Page.getLayoutMetrics');
+      const size = m.cssContentSize || m.contentSize;
+      params.captureBeyondViewport = true;
+      params.clip = { x: 0, y: 0, width: size.width, height: size.height, scale: 1 };
+    }
+    const { data } = await this.send('Page.captureScreenshot', params, 20000);
+    fs.mkdirSync(SHOTS, { recursive: true });
+    const file = path.join(SHOTS, name + '.png');
+    fs.writeFileSync(file, Buffer.from(data, 'base64'));
+    if (width) await this.send('Emulation.clearDeviceMetricsOverride');
+    await this.send('Emulation.setEmulatedMedia', { features: [] });
+    return file;
   }
 
   async screenshot(file) {
@@ -529,7 +566,7 @@ const chromePath = findChrome();
 const apiKey = loadApiKey();
 const skip = !chromePath ? 'Google Chrome not found (set CHROME_PATH)' : false;
 
-test('MultiSub v1.1.1 in real Chrome (Free Hosted AI + Minimalist UI + BYOK)', { skip, timeout: 15 * 60 * 1000 }, async (t) => {
+test('MultiSub v' + VERSION + ' in real Chrome (consent dialog, hosted AI, settings UI, BYOK)', { skip, timeout: 15 * 60 * 1000 }, async (t) => {
   const browser = new Browser(chromePath);
   let options = null;
   let current = null;
@@ -559,14 +596,14 @@ test('MultiSub v1.1.1 in real Chrome (Free Hosted AI + Minimalist UI + BYOK)', {
     await browser.launch();
     t.diagnostic('Chrome: ' + browser.version + ' (' + (process.env.E2E_HEADED === '1' ? 'headed' : 'headless=new') + ')');
 
-    await step('0) extension v1.1.1 loads with service worker and MSHostedLLM', { provides: 'extension' }, async () => {
+    await step('0) extension v' + VERSION + ' loads with service worker and MSHostedLLM', { provides: 'extension' }, async () => {
       const id = await browser.ensureExtension();
       t.diagnostic('extension ' + id + ' loaded via ' + browser.loadedVia);
       assert.match(id, /^[a-p]{32}$/);
       assert.equal(id, browser.expectedId, 'unpacked extension id derives from its path');
       const manifest = await browser.worker.evaluate('chrome.runtime.getManifest()');
       assert.equal(manifest.name, 'MultiSub');
-      assert.equal(manifest.version, '1.1.1');
+      assert.equal(manifest.version, VERSION);
       assert.equal(manifest.manifest_version, 3);
       const ready = await browser.worker.evaluate(
         'globalThis.__multisubBackgroundReady === true && typeof MSHostedLLM === "object" && typeof MSTranslator === "object" && typeof MSVocab === "object"'
@@ -577,54 +614,108 @@ test('MultiSub v1.1.1 in real Chrome (Free Hosted AI + Minimalist UI + BYOK)', {
     // -----------------------------------------------------------------------
     // a) Default Free Hosted AI out of the box (live /v1/test + /v1/translate)
     // -----------------------------------------------------------------------
-    await step('a) options#general: default Free Hosted AI after one-click consent (H-3), live /v1/test & /v1/translate', { needs: ['extension'], provides: 'hosted' }, async () => {
+    await step('a) first-run consent dialog: decline → BYOK only, built-in locked; agree via 「需要先同意使用條款」 → live hosted AI', { needs: ['extension'], provides: 'hosted' }, async () => {
       options = current = await browser.openPage(browser.url('options.html#general'), 'options');
-      await options.waitFor(`!document.getElementById('panel-general').hidden && document.getElementById('engineStatusText').textContent !== '載入中…'`, { label: 'general panel' });
+      await options.waitFor(`!document.getElementById('panel-general').hidden && $('consentDialog').open`, { label: 'consent dialog shown on first open' });
 
       const navTabs = await options.evaluate(`[...document.querySelectorAll('.nav-item')].map((a) => a.dataset.tab)`);
-      assert.deepEqual(navTabs, ['general', 'styles', 'vocab', 'about'], 'minimalist 3 main tabs + about');
+      assert.deepEqual(navTabs, ['general', 'styles', 'vocab', 'about'], '3 main tabs + about');
+      assert.equal(await options.evaluate(`document.getElementById('welcomeTip')`), null, 'the old banner is gone');
 
-      // H-3: hosted is the default engine, but nothing is sent before consent.
-      const pre = await options.evaluate(`({
-        pillClass: $('engineStatusPill').className,
-        pillText: $('engineStatusText').textContent,
-        badge: $('hostedActiveBadge').textContent,
-        consentShown: !$('hostedConsentBox').hidden,
-        consentText: $('hostedConsentBox').textContent
+      const dlg = await options.evaluate(`({
+        text: $('consentDialog').textContent,
+        modal: $('consentDialog').matches(':modal'),
+        focus: document.activeElement && document.activeElement.id,
+        labelled: $('consentDialog').getAttribute('aria-labelledby')
       })`);
-      assert.equal(pre.pillClass, 'status-pill warn');
-      assert.equal(pre.pillText, '免費內建 AI · 等待你同意後啟用');
-      assert.equal(pre.badge, '尚未啟用');
-      assert.equal(pre.consentShown, true);
-      assert.match(pre.consentText, /multisub-api\.ncchen99\.workers\.dev/);
-      assert.match(pre.consentText, /30 天/);
-      assert.match(pre.consentText, /雜湊/);
+      assert.match(dlg.text, /multisub-api\.ncchen99\.workers\.dev/);
+      assert.match(dlg.text, /30 天/);
+      assert.match(dlg.text, /雜湊/);
+      assert.equal(dlg.modal, true);
+      assert.equal(dlg.focus, 'consentAgreeBtn');
+      assert.equal(dlg.labelled, 'consentTitle');
+      await options.shot('03-consent-dialog', { width: 1280, height: 860 });
+      await options.shot('03b-consent-dialog-dark', { width: 1280, height: 860, dark: true });
+
+      // H-3: nothing reaches the hosted service before consent.
       const blocked = await options.evaluate(`chrome.runtime.sendMessage({ type: 'hosted-test' })`);
       assert.equal(blocked.error, 'consent-required', 'hosted test refused before consent');
-      await options.click('#hostedConsentBtn');
-      await options.waitFor(`$('engineStatusText').textContent === '免費內建 AI · 運作中' && $('hostedConsentBox').hidden`, { label: 'hosted consent recorded' });
 
-      const state0 = await options.evaluate(`({
-        pillClass: $('engineStatusPill').className,
-        pillText: $('engineStatusText').textContent,
-        badge: $('hostedActiveBadge').textContent,
-        byokOpen: $('advancedByok').open,
-        cacheOpen: $('advancedCache').open,
-        switchHidden: $('switchToHostedBtn').hidden
-      })`);
-      assert.equal(state0.pillClass, 'status-pill ok');
-      assert.equal(state0.pillText, '免費內建 AI · 運作中');
-      assert.equal(state0.badge, '運作中');
-      assert.equal(state0.byokOpen, false, 'BYOK drawer collapsed by default');
-      assert.equal(state0.cacheOpen, false, 'cache drawer collapsed by default');
-      assert.equal(state0.switchHidden, true, 'switch back button hidden when already on hosted');
+      // --- Decline: built-in locked, BYOK shown, decision remembered ---
+      await options.click('#consentDeclineBtn');
+      const declined = await options.waitFor(`(() => {
+        if ($('consentDialog').open) return null;
+        return {
+          locked: document.querySelector('.engine-option[data-engine="hosted"]').classList.contains('locked'),
+          gate: !$('hostedConsentGateBtn').hidden,
+          gateText: $('hostedConsentGateBtn').textContent.trim(),
+          hostedDisabled: $('engineOptHosted').getAttribute('aria-disabled'),
+          byokChecked: $('engineOptByok').getAttribute('aria-checked'),
+          byokShown: !$('byokPanel').hidden,
+          hostedShown: !$('hostedPanel').hidden,
+          pill: $('engineStatusPill').hidden ? '' : $('engineStatusText').textContent
+        };
+      })()`, { label: 'declined state' });
+      assert.deepEqual(declined, {
+        locked: true, gate: true, gateText: '需要先同意使用條款', hostedDisabled: 'true',
+        byokChecked: 'true', byokShown: true, hostedShown: false,
+        pill: '還沒設定 AI 引擎：同意內建 AI，或填入自己的金鑰'
+      });
+      const cfg = await options.evaluate(`${storageGet('config')}.then((s) => ({ engine: s.config.engine, consent: s.config.hostedConsent, declined: typeof s.config.hostedDeclined }))`);
+      assert.deepEqual(cfg, { engine: 'cloud', consent: null, declined: 'number' });
+      assert.equal((await options.evaluate(`chrome.runtime.sendMessage({ type: 'hosted-test' })`)).error, 'consent-required', 'still refused after declining');
+      // Clicking the locked built-in option opens the same notice instead of switching.
+      await options.click('#engineOptHosted');
+      await options.waitFor(`$('consentDialog').open`, { label: 'locked option reopens the notice' });
+      await options.press('Escape');
+      await options.waitFor(`!$('consentDialog').open && !$('byokPanel').hidden`, { label: 'Esc closes without a decision' });
+      await options.shot('04-declined-byok', { full: true, width: 1280, height: 900 });
 
-      // Wait for live device registration / quota load from multisub-api.ncchen99.workers.dev
-      const quotaText = await options.waitFor(`(() => {
+      // A reload doesn't ask again once the user answered.
+      const again = await browser.openPage(browser.url('options.html#general'), 'options (after decline)');
+      await again.waitFor(`!document.getElementById('panel-general').hidden && !$('hostedConsentGateBtn').hidden`, { label: 'reloaded' });
+      await sleep(600);
+      assert.equal(await again.evaluate(`$('consentDialog').open`), false, 'no dialog after a decision');
+      await browser.cdp.send('Target.closeTarget', { targetId: again.targetId });
+
+      // --- Agree through the 「需要先同意使用條款」 button ---
+      await options.click('#hostedConsentGateBtn');
+      await options.waitFor(`$('consentDialog').open`, { label: 'gate reopens the notice' });
+      await options.click('#consentAgreeBtn');
+      const agreed = await options.waitFor(`(() => {
+        if ($('consentDialog').open || $('hostedPanel').hidden) return null;
+        return {
+          locked: document.querySelector('.engine-option[data-engine="hosted"]').classList.contains('locked'),
+          gate: !$('hostedConsentGateBtn').hidden,
+          inUse: !$('hostedActiveBadge').hidden,
+          pillHidden: $('engineStatusPill').hidden,
+          byokOpen: !$('byokPanel').hidden,
+          cacheOpen: $('advancedCache').open,
+          switchHidden: $('switchToHostedBtn').hidden,
+          body: document.body.innerText
+        };
+      })()`, { label: 'hosted consent recorded' });
+      assert.equal(agreed.locked, false);
+      assert.equal(agreed.gate, false);
+      assert.equal(agreed.inUse, true, '使用中 tag on the built-in option');
+      assert.equal(agreed.pillHidden, true, 'no status shown while everything works');
+      assert.ok(!/已就緒|運作中/.test(agreed.body), 'no ready/running labels');
+      assert.equal(agreed.byokOpen, false);
+      assert.equal(agreed.cacheOpen, false, 'cache drawer collapsed by default');
+      assert.equal(agreed.switchHidden, true);
+      const cfg2 = await options.evaluate(`${storageGet('config')}.then((s) => ({ engine: s.config.engine, consent: typeof s.config.hostedConsent, declined: s.config.hostedDeclined }))`);
+      assert.deepEqual(cfg2, { engine: 'hosted', consent: 'number', declined: null });
+
+      // Quota meter: percent used, live from /v1/quota.
+      const meter = await options.waitFor(`(() => {
         const t = $('quotaSummaryText').textContent;
-        return /今日免費額度：剩餘 \\d+ \\/ \\d+ 點/.test(t) ? t : null;
-      })()`, { timeout: 30000, interval: 250, label: 'live hosted quota' });
-      t.diagnostic('live quota: ' + quotaText);
+        const bar = $('quotaProgressBar');
+        return /^已用 \\d+%$/.test(t) ? { t, role: bar.getAttribute('role'), now: bar.getAttribute('aria-valuenow'), max: bar.getAttribute('aria-valuemax') } : null;
+      })()`, { timeout: 30000, interval: 250, label: 'live quota meter' });
+      assert.equal(meter.role, 'progressbar');
+      assert.equal(meter.max, '100');
+      assert.equal(meter.t, '已用 ' + meter.now + '%');
+      t.diagnostic('live quota: ' + meter.t);
 
       // Click 測試連線 against live https://multisub-api.ncchen99.workers.dev/v1/test
       await options.click('#hostedTestBtn');
@@ -659,6 +750,71 @@ test('MultiSub v1.1.1 in real Chrome (Free Hosted AI + Minimalist UI + BYOK)', {
     });
 
     // -----------------------------------------------------------------------
+    // a2) Subtitle mode picker + custom dropdowns (keyboard, ARIA)
+    // -----------------------------------------------------------------------
+    await step('a2) options#general: three-way mode picker and keyboard-driven custom dropdowns', { needs: ['extension', 'hosted'] }, async () => {
+      current = options;
+      const modes = await options.evaluate(`[...document.querySelectorAll('#genMode [role=radio]')].map((b) => ({
+        id: b.dataset.mode, title: b.querySelector('.mode-title').textContent, on: b.getAttribute('aria-checked'), preview: !!b.querySelector('.mode-screen')
+      }))`);
+      assert.deepEqual(modes.map((m) => m.id), ['netflix', 'translate', 'annotate']);
+      assert.deepEqual(modes.map((m) => m.title), ['Netflix 雙語', 'AI 翻譯', '生字標註']);
+      assert.ok(modes.every((m) => m.preview), 'each option has a subtitle preview');
+      assert.equal(modes.find((m) => m.on === 'true').id, 'netflix');
+      assert.equal(await options.evaluate(`document.querySelectorAll('select:not(.ms-native)').length`), 0, 'no native <select> is visible');
+      assert.equal(await options.evaluate(`$('genLevelRow').hidden`), true, 'level row only for annotate');
+      await options.shot('05-mode-picker', { width: 1280, height: 900 });
+
+      await options.click('#genMode [data-mode="translate"]');
+      await options.waitFor(`${storageGet('settings')}.then((s) => s.settings && s.settings.mode === 'translate')`, { label: 'translate saved' });
+      // Arrow keys move and select (radio group).
+      await options.press('ArrowRight');
+      await options.waitFor(`document.activeElement.dataset.mode === 'annotate' && document.activeElement.getAttribute('aria-checked') === 'true' && !$('genLevelRow').hidden`, { label: 'arrow → annotate' });
+      await options.waitFor(`${storageGet('settings')}.then((s) => s.settings.mode === 'annotate')`, { label: 'annotate saved' });
+
+      // Custom dropdown: combobox + listbox, ↓ opens, ↓ moves, Enter picks, Esc cancels.
+      const combo = '#genAnnotateLevel-combo';
+      const aria = await options.evaluate(`(() => {
+        const c = document.querySelector(${JSON.stringify(combo)});
+        const list = document.getElementById(c.getAttribute('aria-controls'));
+        const label = document.getElementById(c.getAttribute('aria-labelledby'));
+        return { role: c.getAttribute('role'), popup: c.getAttribute('aria-haspopup'), expanded: c.getAttribute('aria-expanded'),
+          listRole: list.getAttribute('role'), options: list.querySelectorAll('[role=option]').length, label: label && label.textContent, value: c.textContent.trim() };
+      })()`);
+      assert.deepEqual(aria, { role: 'combobox', popup: 'listbox', expanded: 'false', listRole: 'listbox', options: 4, label: '難字程度', value: 'B1 中級' });
+      await options.evaluate(`document.querySelector(${JSON.stringify(combo)}).focus()`);
+      await options.press('ArrowDown');
+      const opened = await options.waitFor(`(() => {
+        const c = document.querySelector(${JSON.stringify(combo)});
+        if (c.getAttribute('aria-expanded') !== 'true') return null;
+        const active = document.getElementById(c.getAttribute('aria-activedescendant'));
+        return { active: active && active.textContent, selected: active && active.getAttribute('aria-selected'), focus: document.activeElement === c };
+      })()`, { label: 'listbox opened' });
+      assert.deepEqual(opened, { active: 'B1 中級', selected: 'true', focus: true });
+      await options.press('ArrowDown');
+      await options.shot('06-dropdown-open', { width: 1280, height: 900 });
+      await options.shot('06b-dropdown-open-dark', { width: 1280, height: 900, dark: true });
+      await options.press('Enter');
+      await options.waitFor(`document.querySelector(${JSON.stringify(combo)}).getAttribute('aria-expanded') === 'false' && $('genAnnotateLevel').value === 'B2'`, { label: 'Enter picks B2' });
+      await options.waitFor(`${storageGet('settings')}.then((s) => s.settings.annotateLevel === 'B2')`, { label: 'B2 saved' });
+      await options.press('ArrowDown');
+      await options.press('End');
+      await options.press('Escape');
+      await options.waitFor(`document.querySelector(${JSON.stringify(combo)}).getAttribute('aria-expanded') === 'false' && $('genAnnotateLevel').value === 'B2'`, { label: 'Esc closes without changing' });
+      // Mouse still works, and a programmatic value set updates the label.
+      await options.click('#genTargetLang-combo');
+      await options.waitFor(`$('genTargetLang-combo').getAttribute('aria-expanded') === 'true'`, { label: 'click opens' });
+      await options.press('Escape');
+      await options.evaluate(`$('genAnnotateLevel').value = 'C1'`);
+      assert.equal(await options.evaluate(`$('genAnnotateLevel-combo').textContent.trim()`), 'C1 高級');
+      await options.evaluate(`$('genAnnotateLevel').value = 'B2'`);
+
+      // Back to Netflix mode for the steps that follow.
+      await options.click('#genMode [data-mode="netflix"]');
+      await options.waitFor(`${storageGet('settings')}.then((s) => s.settings.mode === 'netflix')`, { label: 'netflix saved' });
+    });
+
+    // -----------------------------------------------------------------------
     // b) Minimalist #about tab: transparent usage stats + Buy Me a Coffee
     // -----------------------------------------------------------------------
     await step('b) options#about: usage cost stats & Buy Me a Coffee link', { needs: ['extension', 'hosted'] }, async () => {
@@ -688,27 +844,99 @@ test('MultiSub v1.1.1 in real Chrome (Free Hosted AI + Minimalist UI + BYOK)', {
       assert.equal(about.supportHref, EXPECTED_SUPPORT_URL);
       assert.equal(about.supportTarget, '_blank');
       assert.match(about.supportRel, /noopener/);
-      assert.equal(about.version, 'v1.1.1');
+      assert.equal(about.version, 'v' + VERSION);
       t.diagnostic('about stats: ' + about.linesText + ', ' + about.epsText + ', ' + about.costText);
     });
 
     // -----------------------------------------------------------------------
     // c) Minimalist Popup: 3 modes + Free AI quota chip + prefs sync
     // -----------------------------------------------------------------------
-    await step('c) popup: minimalist 3 modes, Free AI quota chip, syncs with options', { needs: ['extension', 'hosted'] }, async () => {
+    await step('c) popup: flat layout, 3 modes, quota meter (green → red at 100%), no ready label, syncs with options', { needs: ['extension', 'hosted'] }, async () => {
       const popup = current = await browser.openPage(browser.url('popup.html'), 'popup');
+      await popup.evaluate(`document.body.style.width = '332px'`);
       await popup.waitFor(`!document.body.classList.contains('loading') && document.querySelectorAll('#modeSwitch [role=radio]').length === 3`, { label: 'popup ready' });
       const modes = await popup.evaluate(`[...document.querySelectorAll('#modeSwitch [role=radio]')].map((b) => ({ id: b.dataset.mode, text: b.textContent, on: b.getAttribute('aria-checked') }))`);
       assert.deepEqual(modes.map((m) => m.text), ['Netflix 字幕', 'AI 翻譯', '生字標註']);
       assert.equal(modes.find((m) => m.id === 'netflix').on, 'true', 'Netflix mode is the default');
 
-      // Free AI quota chip is shown right away without any setup card
-      const chipText = await popup.waitFor(`(() => {
-        const chip = $('quotaChip');
-        return !chip.hidden && $('quotaChipText').textContent ? $('quotaChipText').textContent : null;
-      })()`, { timeout: 15000, label: 'popup quota chip' });
-      assert.match(chipText, /^免費 AI · /, 'popup shows Free AI chip: ' + chipText);
-      t.diagnostic('popup quota chip: ' + chipText);
+      const meter = await popup.waitFor(`(() => {
+        const box = $('quotaMeter');
+        const bar = $('quotaMeterBar');
+        return !box.hidden && /^已用 \\d+%$/.test($('quotaMeterText').textContent)
+          ? { text: $('quotaMeterText').textContent, role: bar.getAttribute('role'), now: bar.getAttribute('aria-valuenow'), full: box.classList.contains('full') } : null;
+      })()`, { timeout: 15000, label: 'popup quota meter' });
+      assert.equal(meter.role, 'progressbar');
+      assert.equal(meter.text, '已用 ' + meter.now + '%');
+      t.diagnostic('popup quota meter: ' + meter.text);
+      const quiet = await popup.evaluate(`({
+        body: document.body.innerText,
+        pill: !!document.getElementById('headerPill'),
+        status: getComputedStyle(document.querySelector('.status-line')).display,
+        alerts: [...document.querySelectorAll('.alert')].filter((a) => !a.hidden).length,
+        merged: !!document.getElementById('mergedMode'), drag: !!document.getElementById('dragMode'),
+        cards: document.querySelectorAll('.card').length,
+        nativeSelects: document.querySelectorAll('select:not(.ms-native)').length
+      })`);
+      assert.ok(!/已就緒/.test(quiet.body), 'no 已就緒 label');
+      assert.equal(quiet.pill, false);
+      assert.equal(quiet.status, 'none', 'no status line while nothing needs saying');
+      assert.equal(quiet.alerts, 0, 'no alert while everything works');
+      assert.equal(quiet.merged || quiet.drag, false, 'merged/drag settings removed');
+      assert.equal(quiet.cards, 0, 'single-layer layout');
+      assert.equal(quiet.nativeSelects, 0);
+      await popup.shot('07-popup', { width: 332, height: 520 });
+      await popup.shot('07b-popup-dark', { width: 332, height: 520, dark: true });
+
+      // Size & position: sliders with a live preview.
+      await popup.click('#displaySettings > summary');
+      await popup.waitFor(`$('displaySettings').open`, { label: 'display settings open' });
+      await popup.evaluate(`(() => { const r = $('fontScale'); r.value = '1.5'; r.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+      await popup.evaluate(`(() => { const r = $('bottomOffset'); r.value = '25'; r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+      const display = await popup.waitFor(`(() => {
+        const l = $('displayPreviewLines');
+        return $('fontScaleValue').textContent === '150%' && $('bottomOffsetValue').textContent === '25%'
+          ? { size: l.style.fontSize, bottom: l.style.bottom } : null;
+      })()`, { label: 'display preview follows sliders' });
+      assert.deepEqual(display, { size: '16.5px', bottom: '25%' });
+      await popup.waitFor(`${storageGet('settings')}.then((s) => s.settings && s.settings.fontScale === 1.5 && s.settings.bottomOffset === 25)`, { label: 'display saved' });
+      await popup.shot('08-popup-size-position', { width: 332, height: 640 });
+      await popup.click('#resetDisplay');
+      await popup.waitFor(`${storageGet('settings')}.then((s) => s.settings.fontScale === 1 && s.settings.bottomOffset === 10)`, { label: 'display reset' });
+      await popup.click('#displaySettings > summary');
+
+      // 100% used turns the meter red; the 「用完」 alert waits for a real refusal.
+      // Pin the quota (the popup's own refresh would overwrite it) and the light theme for the colour checks.
+      await popup.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+      const full = await popup.evaluate(`(() => {
+        let pinned = Object.assign({}, view.quota, { limit: 6, remaining: 0, used: 6 });
+        Object.defineProperty(view, 'quota', { configurable: true, get: () => pinned, set: () => {} });
+        window.__pinQuota = (q) => { pinned = Object.assign({}, pinned, q); };
+        renderQuotaChip();
+        const box = $('quotaMeter');
+        return { text: $('quotaMeterText').textContent, now: $('quotaMeterBar').getAttribute('aria-valuenow'), full: box.classList.contains('full'),
+          alert: !$('quotaExceededBanner').hidden };
+      })()`);
+      assert.deepEqual({ text: full.text, now: full.now, full: full.full, alert: full.alert }, { text: '已用 100%', now: '100', full: true, alert: false });
+      await popup.waitFor(`getComputedStyle($('quotaMeterFill')).backgroundColor === 'rgb(220, 38, 38)'`, { label: 'red at 100%' });
+      await popup.shot('09-popup-quota-full', { width: 332, height: 520 });
+      await popup.shot('09b-popup-quota-full-dark', { width: 332, height: 520, dark: true });
+      await popup.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+      const refused = await popup.evaluate(`(() => {
+        view.status = { onWatchPage: true, status: 'error', errorCode: 'quota-exceeded' };
+        renderQuotaChip();
+        return !$('quotaExceededBanner').hidden;
+      })()`);
+      assert.equal(refused, true, 'alert once a job is actually refused');
+      const partial = await popup.evaluate(`(() => {
+        view.status = null;
+        window.__pinQuota({ limit: 6, remaining: 4, used: 2 });
+        renderQuotaChip();
+        return { text: $('quotaMeterText').textContent, full: $('quotaMeter').classList.contains('full'), alert: !$('quotaExceededBanner').hidden };
+      })()`);
+      assert.deepEqual(partial, { text: '已用 33%', full: false, alert: false });
+      await popup.waitFor(`getComputedStyle($('quotaMeterFill')).backgroundColor === 'rgb(22, 163, 74)'`, { label: 'green below 100%' });
+      await popup.shot('09c-popup-quota-partial', { width: 332, height: 520 });
+      await popup.send('Emulation.setEmulatedMedia', { features: [] });
 
       // Level selector hidden unless annotate mode
       assert.equal(await popup.evaluate(`$('levelField').hidden`), true);
@@ -718,7 +946,7 @@ test('MultiSub v1.1.1 in real Chrome (Free Hosted AI + Minimalist UI + BYOK)', {
       await popup.click('#modeSwitch [data-mode="translate"]');
       const prefs = await popup.waitFor(`${storageGet(['settings', 'config'])}.then((s) => s.settings && s.settings.mode === 'translate' && s.config.prefs && s.config.prefs.mode === 'translate' ? { mode: s.settings.mode, at: s.config.prefs.updatedAt } : null)`, { label: 'mode persisted' });
       assert.ok(prefs.at > 0);
-      await options.waitFor(`$('genMode').value === 'translate'`, { label: 'options page synced' });
+      await options.waitFor(`document.querySelector('#genMode [data-mode="translate"]').getAttribute('aria-checked') === 'true'`, { label: 'options page synced' });
 
       const popupCsp = await popup.evaluate('window.__e2eCsp || []');
       assert.deepEqual(popupCsp, [], 'no CSP violations on popup.html');
@@ -775,23 +1003,24 @@ test('MultiSub v1.1.1 in real Chrome (Free Hosted AI + Minimalist UI + BYOK)', {
     });
 
     // -----------------------------------------------------------------------
-    // e) Collapsed #advancedByok flow (when ANTHROPIC_API_KEY is available)
+    // e) 自備金鑰 flow (when ANTHROPIC_API_KEY is available)
     // -----------------------------------------------------------------------
-    await step('e) options#general: collapsed #advancedByok configures real Anthropic BYOK', { needs: ['extension'], provides: 'byok' }, async () => {
+    await step('e) options#general: 自備金鑰 option configures real Anthropic BYOK', { needs: ['extension'], provides: 'byok' }, async () => {
       current = options;
       await options.evaluate(`location.hash = '#general'`);
       await options.waitFor(`!document.getElementById('panel-general').hidden`, { label: 'general panel' });
 
       if (!apiKey) {
-        t.diagnostic('ANTHROPIC_API_KEY not set; verifying BYOK drawer opens cleanly and continuing on hosted AI');
-        await options.click('#advancedByok > summary');
-        await options.waitFor(`$('advancedByok').open`, { label: 'BYOK drawer open' });
+        t.diagnostic('ANTHROPIC_API_KEY not set; verifying the BYOK option opens cleanly and continuing on hosted AI');
+        await options.click('#engineOptByok');
+        await options.waitFor(`!$('byokPanel').hidden`, { label: 'BYOK panel shown' });
         assert.equal(await options.evaluate(`$('aiProvider').value`), 'anthropic');
         return;
       }
 
-      await options.click('#advancedByok > summary');
-      await options.waitFor(`$('advancedByok').open`, { label: 'BYOK drawer open' });
+      await options.click('#engineOptByok');
+      await options.waitFor(`!$('byokPanel').hidden && $('engineOptByok').getAttribute('aria-checked') === 'true'`, { label: 'BYOK panel shown' });
+      assert.equal(await options.evaluate(`$('aiProvider-combo').textContent.trim()`), 'Anthropic Claude', 'custom dropdown shows the provider');
       const before = await options.evaluate(`({ provider: $('aiProvider').value, model: $('aiModelSelect').value, consent: $('aiConsentCheck').checked })`);
       assert.equal(before.provider, 'anthropic');
       assert.equal(before.model, 'claude-haiku-5-5');
@@ -814,21 +1043,20 @@ test('MultiSub v1.1.1 in real Chrome (Free Hosted AI + Minimalist UI + BYOK)', {
       assert.match(m[2], CJK, 'sample is a Chinese translation');
       t.diagnostic('BYOK engine test: ' + m[1] + ' ms → 「' + m[2] + '」');
 
-      const pill = await options.waitFor(`$('engineStatusPill').className === 'status-pill ok' && $('engineStatusText').textContent.startsWith('自備金鑰：') ? $('engineStatusText').textContent : null`, { label: 'BYOK ready pill' });
-      assert.match(pill, /^自備金鑰：Anthropic Claude · claude-haiku-5-5$/);
+      await options.waitFor(`!$('byokActiveBadge').hidden && $('hostedActiveBadge').hidden && $('engineStatusPill').hidden`, { label: 'BYOK in use, no status pill' });
 
       const ui = await options.evaluate(`({
         key: $('aiApiKey').value,
         body: document.body.innerText,
         hint: $('savedKeyHint').hidden ? '' : $('savedKeyHint').textContent,
         remove: !$('removeKeyBtn').hidden,
-        switchBackVisible: !$('switchToHostedBtn').hidden
+        hostedTile: $('engineOptHosted').getAttribute('aria-disabled')
       })`);
       assert.equal(ui.key, '', 'key field cleared after saving');
       assert.ok(!ui.body.includes(apiKey), 'key never rendered');
       assert.match(ui.hint, /已儲存 Anthropic Claude 的 API Key/);
       assert.equal(ui.remove, true);
-      assert.equal(ui.switchBackVisible, true, '1-click switch back to Free AI visible');
+      assert.equal(ui.hostedTile, 'false', 'built-in option stays available after consenting');
 
       const stored = await options.evaluate(`${storageGet(['config', 'secrets'])}.then((s) => ({
         engine: s.config.engine, provider: s.config.cloud.provider, model: s.config.cloud.model,
@@ -943,7 +1171,7 @@ test('MultiSub v1.1.1 in real Chrome (Free Hosted AI + Minimalist UI + BYOK)', {
       await options.evaluate(`location.hash = '#cache'`);
       const row = await options.waitFor(`(() => {
         if (document.getElementById('panel-general').hidden || !$('advancedCache').open) return null;
-        const card = [...document.querySelectorAll('.cache-series-card')].find((c) => c.querySelector('.cache-series-head').textContent === ${JSON.stringify(SERIES)});
+        const card = [...document.querySelectorAll('.cache-series')].find((c) => c.querySelector('.cache-series-head').textContent === ${JSON.stringify(SERIES)});
         if (!card) return null;
         const r = [...card.querySelectorAll('.cache-row')].find((x) => x.querySelector('.cache-row-title').textContent === 'Pilot');
         if (!r) return null;
@@ -952,18 +1180,41 @@ test('MultiSub v1.1.1 in real Chrome (Free Hosted AI + Minimalist UI + BYOK)', {
       })()`, { label: 'cache row inside #advancedCache' });
       assert.match(row.meta, /英文 → 繁體中文/);
       assert.match(row.meta, /6 句/);
-      assert.match(row.summary, /^1 筆快取/);
+      assert.match(row.summary, /^共 1 筆/);
       assert.equal(row.clearAll, true);
 
       await options.click('[data-e2e="delete-pilot"]');
-      await options.waitFor(`!document.querySelector('.cache-row') && !$('cacheEmptyState').hidden && $('cacheSummary').textContent === '0 筆快取'`, { label: 'cache emptied' });
+      await options.waitFor(`!document.querySelector('.cache-row') && !$('cacheEmptyState').hidden && $('cacheSummaryPill').textContent === '0 筆'`, { label: 'cache emptied' });
 
-      // 1-click switch back to Free Built-in AI if currently on BYOK
-      const canSwitch = await options.evaluate(`!$('switchToHostedBtn').hidden`);
-      if (canSwitch) {
+      // Back to the built-in AI if BYOK is in use: pick the option, then 改用內建 AI.
+      if (await options.evaluate(`!$('byokActiveBadge').hidden`)) {
+        await options.click('#engineOptHosted');
+        await options.waitFor(`!$('hostedPanel').hidden && !$('switchToHostedBtn').hidden`, { label: 'switch button shown' });
         await options.click('#switchToHostedBtn');
-        await options.waitFor(`$('engineStatusText').textContent === '免費內建 AI · 運作中'`, { label: 'switched back to hosted' });
+        await options.waitFor(`!$('hostedActiveBadge').hidden && $('switchToHostedBtn').hidden && $('engineStatusPill').hidden`, { label: 'switched back to hosted' });
       }
+    });
+
+    await step('i2) screenshots of the settings page (light + dark)', { needs: ['extension'] }, async () => {
+      if (!SHOTS) return;
+      current = options;
+      await options.evaluate(`location.hash = '#general'`);
+      await options.waitFor(`!document.getElementById('panel-general').hidden`, { label: 'general panel' });
+      await options.evaluate(`window.scrollTo(0, 0)`);
+      await options.shot('01-settings-general', { full: true, width: 1280, height: 900 });
+      await options.shot('01b-settings-general-dark', { full: true, width: 1280, height: 900, dark: true });
+      await options.evaluate(`location.hash = '#styles'`);
+      await options.waitFor(`!document.getElementById('panel-styles').hidden`, { label: 'styles panel' });
+      await options.shot('02-settings-styles', { full: true, width: 1280, height: 900 });
+      await options.evaluate(`location.hash = '#vocab'`);
+      await options.waitFor(`!document.getElementById('panel-vocab').hidden`, { label: 'vocab panel' });
+      await options.shot('02b-settings-vocab', { full: true, width: 1280, height: 900 });
+      await options.shot('02c-settings-vocab-dark', { full: true, width: 1280, height: 900, dark: true });
+      await options.evaluate(`location.hash = '#about'`);
+      await options.waitFor(`!document.getElementById('panel-about').hidden`, { label: 'about panel' });
+      await options.shot('02d-settings-about', { full: true, width: 1280, height: 900 });
+      await options.evaluate(`location.hash = '#general'`);
+      await options.shot('10-settings-narrow', { full: true, width: 420, height: 900 });
     });
 
     await step('j) zero service worker errors, zero console errors, zero CSP violations', { needs: ['extension'] }, async () => {

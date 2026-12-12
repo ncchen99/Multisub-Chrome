@@ -6,9 +6,11 @@
   <meta name="color-scheme" content="light dark">
   <title>MultiSub 設定與生詞本</title>
   <link rel="icon" type="image/png" href="icons/icon-48.png">
+  <link rel="stylesheet" href="ui-select.css">
   <link rel="stylesheet" href="options.css">
 </head>
 <body>
+  <!-- Icons: Lucide (ISC License), bundled locally in icons/lucide-sprite.svg. -->
   <div class="app-shell">
     <aside class="sidebar" aria-label="主要導覽">
       <div class="sidebar-brand">
@@ -24,16 +26,16 @@
 
       <nav class="sidebar-nav" role="tablist" aria-orientation="vertical">
         <a href="#general" class="nav-item" data-tab="general" role="tab">
-          <span class="nav-icon" aria-hidden="true">⚙</span>
+          <svg class="icon" aria-hidden="true"><use href="icons/lucide-sprite.svg#settings"/></svg>
           <span>一般設定</span>
           <span id="navEngineDot" class="nav-dot" hidden></span>
         </a>
         <a href="#styles" class="nav-item" data-tab="styles" role="tab">
-          <span class="nav-icon" aria-hidden="true">Aa</span>
+          <svg class="icon" aria-hidden="true"><use href="icons/lucide-sprite.svg#type"/></svg>
           <span>字幕外觀</span>
         </a>
         <a href="#vocab" class="nav-item" data-tab="vocab" role="tab">
-          <span class="nav-icon" aria-hidden="true">📖</span>
+          <svg class="icon" aria-hidden="true"><use href="icons/lucide-sprite.svg#book-open"/></svg>
           <span>生詞本</span>
           <span id="navVocabBadge" class="nav-badge" hidden></span>
         </a>
@@ -41,183 +43,166 @@
 
       <div class="sidebar-footer">
         <a href="#about" class="nav-item nav-item-subtle" data-tab="about" role="tab">
-          <span class="nav-icon" aria-hidden="true">♡</span>
+          <svg class="icon" aria-hidden="true"><use href="icons/lucide-sprite.svg#heart"/></svg>
           <span>關於與支持</span>
         </a>
-        <button type="button" id="sidebarOpenNetflix" class="btn btn-outline btn-block sidebar-netflix-btn">開啟 Netflix ↗</button>
+        <button type="button" id="sidebarOpenNetflix" class="btn btn-outline btn-block">
+          開啟 Netflix
+          <svg class="icon icon-sm" aria-hidden="true"><use href="icons/lucide-sprite.svg#external-link"/></svg>
+        </button>
       </div>
     </aside>
 
     <main class="content">
       <!-- ==================== #general ==================== -->
       <section id="panel-general" class="panel" data-panel="general" hidden>
-        <div id="welcomeTip" class="welcome-tip" role="status" hidden>
-          <div class="welcome-tip-body">
-            <strong>安裝完成</strong> — 在下方同意免費內建 AI 的資料使用說明後，打開 Netflix 影片就會自動顯示雙語字幕，免填任何金鑰。
-          </div>
-          <div class="welcome-tip-actions">
-            <button type="button" id="welcomeOpenNetflix" class="btn btn-primary btn-sm">開啟 Netflix</button>
-            <button type="button" id="welcomeDismissBtn" class="tip-close" aria-label="關閉提示">×</button>
-          </div>
-        </div>
-
         <header class="panel-header">
-          <div>
-            <h1>一般設定</h1>
-            <p class="panel-subtitle">選擇字幕偏好與 AI 引擎。免費內建 AI 同意後即可使用。</p>
-          </div>
-          <div id="engineStatusPill" class="status-pill">
-            <span class="status-dot"></span>
-            <span id="engineStatusText">載入中…</span>
+          <h1>一般設定</h1>
+          <div id="engineStatusPill" class="status-pill warn" role="status" hidden>
+            <svg class="icon icon-sm" aria-hidden="true"><use href="icons/lucide-sprite.svg#circle-alert"/></svg>
+            <span id="engineStatusText"></span>
           </div>
         </header>
 
-        <!-- Card 1: Subtitle Preferences -->
-        <div class="card">
-          <h2>字幕偏好</h2>
-          <div class="form-grid">
-            <div class="form-row">
-              <label for="genMode">預設字幕模式</label>
-              <select id="genMode"></select>
-            </div>
-            <div class="form-row">
+        <section class="group" aria-labelledby="modeHeading">
+          <h2 id="modeHeading">字幕模式</h2>
+          <div id="genMode" class="mode-picker" role="radiogroup" aria-labelledby="modeHeading"></div>
+        </section>
+
+        <section class="group" aria-labelledby="langHeading">
+          <h2 id="langHeading">語言</h2>
+          <div class="rows">
+            <div class="row">
               <label for="genTargetLang">字幕語言</label>
               <select id="genTargetLang"></select>
             </div>
-            <div class="form-row">
-              <label for="genAnnotateLevel">預設難字程度（CEFR）</label>
+            <div class="row" id="genLevelRow">
+              <label for="genAnnotateLevel">難字程度</label>
               <select id="genAnnotateLevel"></select>
             </div>
           </div>
-        </div>
+        </section>
 
-        <!-- Card 2: AI Engine (Default: Free Built-in AI) -->
-        <div class="card engine-card">
-          <div class="hosted-hero" id="hostedHeroCard">
-            <div class="hosted-hero-top">
-              <div>
-                <div class="hosted-title-row">
-                  <h2>MultiSub 免費內建 AI</h2>
-                  <span id="hostedActiveBadge" class="hero-badge ok">預設運作中</span>
-                </div>
-                <p class="card-desc hosted-desc">按一下同意即可使用，免註冊帳號、免申請 API Key，由 MultiSub 雲端伺服器提供 AI 翻譯、生字標註與生詞本整理。</p>
-              </div>
-              <button type="button" id="switchToHostedBtn" class="btn btn-primary btn-sm" hidden>切回免費內建 AI</button>
+        <section class="group" aria-labelledby="engineHeading">
+          <h2 id="engineHeading">AI 引擎</h2>
+          <div class="engine-picker" role="radiogroup" aria-labelledby="engineHeading">
+            <div class="engine-option" data-engine="hosted">
+              <button type="button" role="radio" class="engine-option-main" id="engineOptHosted" aria-checked="false">
+                <svg class="icon engine-icon" aria-hidden="true"><use href="icons/lucide-sprite.svg#sparkles"/></svg>
+                <span class="engine-text">
+                  <span class="engine-title">內建 AI<span id="hostedActiveBadge" class="tag" hidden>使用中</span></span>
+                  <span class="engine-desc">免費，不用金鑰</span>
+                </span>
+              </button>
+              <button type="button" id="hostedConsentGateBtn" class="consent-gate" hidden>
+                <svg class="icon icon-sm" aria-hidden="true"><use href="icons/lucide-sprite.svg#lock"/></svg>
+                需要先同意使用條款
+              </button>
             </div>
-
-            <div id="hostedConsentBox" class="hosted-consent" hidden>
-              <p class="hosted-consent-title">使用前請先確認資料如何處理</p>
-              <ul class="hosted-consent-list">
-                <li>要翻譯或標註的字幕文字會傳送到 MultiSub 伺服器（multisub-api.ncchen99.workers.dev，Cloudflare 託管），再交給 Google Gemini（必要時 Anthropic Claude）處理。</li>
-                <li>為了計算每日額度與防止濫用，會送出一組由瀏覽器環境資訊算出的假名化裝置代碼（雜湊值）；伺服器只以加鹽雜湊後的 IP 計算額度與限流，當日用量紀錄隔天自動刪除，不保存原始 IP。</li>
-                <li>翻譯結果以字幕內容的雜湊為鍵，在伺服器快取最多 30 天，供重看同一集時使用；快取裡沒有任何帳號或裝置資訊。</li>
-                <li>不想傳送任何資料？可以改用下方「自備 API Key」或本機 Ollama。</li>
-              </ul>
-              <div class="hosted-actions">
-                <button type="button" id="hostedConsentBtn" class="btn btn-primary btn-sm">同意並啟用免費 AI</button>
-                <a href="https://github.com/ncchen99/Multisub-Chrome/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer" class="inline-link">隱私權政策 ↗</a>
-              </div>
+            <div class="engine-option" data-engine="byok">
+              <button type="button" role="radio" class="engine-option-main" id="engineOptByok" aria-checked="false">
+                <svg class="icon engine-icon" aria-hidden="true"><use href="icons/lucide-sprite.svg#key-round"/></svg>
+                <span class="engine-text">
+                  <span class="engine-title">自備金鑰<span id="byokActiveBadge" class="tag" hidden>使用中</span></span>
+                  <span class="engine-desc">自己的 API Key 或本機模型</span>
+                </span>
+              </button>
             </div>
+          </div>
 
-            <div class="quota-box">
+          <div id="hostedPanel" class="engine-panel">
+            <div class="quota" id="quotaBox">
               <div class="quota-head">
-                <span id="quotaSummaryText" class="quota-summary">今日免費額度：載入中…</span>
-                <span id="quotaResetHint" class="quota-reset"></span>
+                <span class="quota-label">今日免費額度</span>
+                <span id="quotaSummaryText" class="quota-summary"></span>
               </div>
-              <div class="quota-bar" role="progressbar" aria-label="今日免費 AI 剩餘額度" aria-valuemin="0" aria-valuemax="6" aria-valuenow="6" id="quotaProgressBar">
+              <div class="quota-bar" role="progressbar" aria-label="今日免費額度已用" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="quotaProgressBar">
                 <div id="quotaBarFill" class="quota-bar-fill"></div>
               </div>
-              <p class="quota-sub">每集影集消耗 1 點、電影（>900 句）消耗 2 點；同一部片當日重複觀看不再扣點；每日 UTC 00:00 自動重置。</p>
+              <p class="hint"><span id="quotaResetHint"></span>影集一集用 1 點，電影 2 點，每天 6 點；同一部片當天重看不扣點。</p>
             </div>
-
-            <div class="hosted-actions">
+            <div class="actions">
+              <button type="button" id="switchToHostedBtn" class="btn btn-primary btn-sm" hidden>改用內建 AI</button>
               <button type="button" id="hostedTestBtn" class="btn btn-outline btn-sm">測試連線</button>
-              <button type="button" id="hostedRefreshQuotaBtn" class="btn btn-ghost btn-sm">重新整理額度</button>
+              <button type="button" id="hostedRefreshQuotaBtn" class="btn btn-ghost btn-sm">
+                <svg class="icon icon-sm" aria-hidden="true"><use href="icons/lucide-sprite.svg#refresh-cw"/></svg>
+                重新整理額度
+              </button>
             </div>
             <div id="hostedTestResult" class="result-box" role="status" aria-live="polite" hidden></div>
           </div>
 
-          <details id="advancedByok" class="advanced-drawer">
-            <summary>進階：改用自己的 API Key 或本機模型 (BYOK / Ollama)</summary>
-            <div class="drawer-body">
-              <p class="card-desc">如果你超過每日免費額度，或想使用特定模型／本機 Ollama，可以在此填入自己的金鑰。API Key 只存在本機 Chrome 儲存區，不會傳給 MultiSub 伺服器。</p>
+          <div id="byokPanel" class="engine-panel" hidden>
+            <p class="hint">API Key 只存在這個瀏覽器，不會傳給 MultiSub 伺服器。</p>
+            <div class="rows">
+              <div class="row">
+                <label for="aiProvider">服務</label>
+                <select id="aiProvider"></select>
+              </div>
 
-              <div class="form-stack">
-                <div class="form-field">
-                  <label for="aiProvider">AI 服務提供者</label>
-                  <select id="aiProvider"></select>
+              <div class="row row-stack" id="customUrlRow" hidden>
+                <label for="aiBaseUrl">API 網址（OpenAI 相容）</label>
+                <input type="url" id="aiBaseUrl" placeholder="http://localhost:11434/v1" autocomplete="off" spellcheck="false">
+                <p class="hint">Ollama 用 <code>http://localhost:11434/v1</code>，LM Studio 用 <code>http://localhost:1234/v1</code>。</p>
+                <p id="baseUrlError" class="field-error" hidden></p>
+              </div>
+
+              <div class="row row-stack">
+                <div class="label-row">
+                  <label for="aiApiKey">API Key</label>
+                  <a id="aiKeyLink" class="inline-link" href="#" target="_blank" rel="noopener noreferrer" hidden>取得 API Key<svg class="icon icon-xs" aria-hidden="true"><use href="icons/lucide-sprite.svg#external-link"/></svg></a>
                 </div>
-
-                <div class="form-field" id="customUrlRow" hidden>
-                  <label for="aiBaseUrl">API Base URL（OpenAI 相容）</label>
-                  <input type="url" id="aiBaseUrl" placeholder="例如 http://localhost:11434/v1 或 http://localhost:1234/v1" autocomplete="off" spellcheck="false">
-                  <p class="field-hint">支援本機 Ollama（<code>http://localhost:11434/v1</code>）、LM Studio（<code>http://localhost:1234/v1</code>）或任何 OpenAI 相容端點。</p>
-                  <p id="baseUrlError" class="field-error" hidden></p>
+                <div class="input-group">
+                  <input type="password" id="aiApiKey" autocomplete="off" spellcheck="false">
+                  <button type="button" id="toggleKeyVisibility" class="btn btn-outline btn-icon" aria-label="顯示 API Key" aria-pressed="false">
+                    <svg class="icon" aria-hidden="true"><use href="icons/lucide-sprite.svg#eye"/></svg>
+                  </button>
                 </div>
+                <p id="savedKeyHint" class="hint" hidden></p>
+              </div>
 
-                <div class="form-field">
-                  <div class="label-row">
-                    <label for="aiApiKey">API Key</label>
-                    <a id="aiKeyLink" class="inline-link" href="#" target="_blank" rel="noopener noreferrer" hidden>取得 API Key ↗</a>
-                  </div>
-                  <div class="input-group">
-                    <input type="password" id="aiApiKey" autocomplete="off" spellcheck="false">
-                    <button type="button" id="toggleKeyVisibility" class="btn btn-outline btn-sm">顯示</button>
-                  </div>
-                  <p id="savedKeyHint" class="field-hint" hidden></p>
+              <div class="row row-stack">
+                <div class="label-row">
+                  <label for="aiModelSelect">模型</label>
+                  <button type="button" id="loadModelsBtn" class="link-btn">載入模型清單</button>
                 </div>
+                <select id="aiModelSelect"></select>
+                <input type="text" id="aiModelCustom" placeholder="模型 ID，例如 qwen2.5:14b" autocomplete="off" spellcheck="false" hidden>
+                <p id="modelsStatus" class="hint" hidden></p>
+              </div>
 
-                <div class="form-field">
-                  <div class="label-row">
-                    <label for="aiModelSelect">模型</label>
-                    <button type="button" id="loadModelsBtn" class="link-btn">從服務載入模型清單</button>
-                  </div>
-                  <div class="model-controls">
-                    <select id="aiModelSelect"></select>
-                    <input type="text" id="aiModelCustom" placeholder="輸入模型 ID（例如 qwen2.5:14b）" autocomplete="off" spellcheck="false" hidden>
-                  </div>
-                  <p id="modelsStatus" class="field-hint" hidden></p>
-                </div>
-
-                <div class="consent-box">
-                  <label class="checkbox-label">
-                    <input type="checkbox" id="aiConsentCheck">
-                    <span id="aiConsentText"></span>
-                  </label>
-                  <p class="field-hint">測試連線僅送出一句固定的英文測試句，不含任何字幕；測試成功後才會儲存並啟用此引擎。</p>
-                </div>
-
-                <div class="action-bar">
-                  <button type="button" id="testAndSaveBtn" class="btn btn-primary">測試並儲存</button>
-                  <button type="button" id="removeKeyBtn" class="btn btn-danger-ghost" hidden>移除已儲存的 API Key</button>
-                </div>
-
-                <div id="testResult" class="result-box" role="status" aria-live="polite" hidden></div>
+              <div class="row row-stack">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="aiConsentCheck">
+                  <span id="aiConsentText"></span>
+                </label>
+                <p class="hint">測試只送一句固定的英文句子。測試成功才會儲存並啟用。</p>
               </div>
             </div>
-          </details>
-        </div>
 
-        <!-- Card 3: Collapsed Cache & Data Management -->
-        <details id="advancedCache" class="card details-card">
+            <div class="actions">
+              <button type="button" id="testAndSaveBtn" class="btn btn-primary">測試並儲存</button>
+              <button type="button" id="removeKeyBtn" class="btn btn-danger-ghost" hidden>移除已儲存的 API Key</button>
+            </div>
+            <div id="testResult" class="result-box" role="status" aria-live="polite" hidden></div>
+          </div>
+        </section>
+
+        <details id="advancedCache" class="disclosure">
           <summary>
-            <span>進階：字幕快取與資料管理</span>
-            <span id="cacheSummaryPill" class="summary-meta">0 筆快取</span>
+            <svg class="icon icon-sm disclosure-chevron" aria-hidden="true"><use href="icons/lucide-sprite.svg#chevron-down"/></svg>
+            <span>字幕快取</span>
+            <span id="cacheSummaryPill" class="summary-meta">0 筆</span>
           </summary>
-          <div class="drawer-body">
+          <div class="disclosure-body">
             <div class="cache-toolbar">
-              <span id="cacheSummary" class="cache-summary">0 筆快取</span>
-              <div class="cache-header-actions">
-                <button type="button" id="refreshCacheBtn" class="btn btn-outline btn-sm">重新整理</button>
-                <button type="button" id="clearAllCacheBtn" class="btn btn-danger-ghost btn-sm" disabled>清除字幕快取</button>
+              <span id="cacheSummary" class="hint">0 筆快取</span>
+              <div class="actions-inline">
+                <button type="button" id="refreshCacheBtn" class="btn btn-ghost btn-sm">重新整理</button>
+                <button type="button" id="clearAllCacheBtn" class="btn btn-danger-ghost btn-sm" disabled>全部清除</button>
               </div>
             </div>
-
-            <div id="cacheEmptyState" class="empty-state compact" hidden>
-              <h3>目前沒有翻譯快取</h3>
-              <p>使用 AI 翻譯或生字標註觀看 Netflix 後，處理過的集數會暫存在本機，重看時不重複消耗額度。</p>
-            </div>
-
+            <p id="cacheEmptyState" class="hint" hidden>還沒有快取。用 AI 看過的集數會存在這裡，重看時不再扣額度。</p>
             <div id="cacheGroups" class="cache-groups"></div>
           </div>
         </details>
@@ -226,86 +211,83 @@
       <!-- ==================== #styles ==================== -->
       <section id="panel-styles" class="panel" data-panel="styles" hidden>
         <header class="panel-header">
-          <div>
-            <h1>字幕外觀</h1>
-            <p class="panel-subtitle">一鍵套用風格預設，變更會立即同步到開啟中的 Netflix 分頁。</p>
-          </div>
-          <button type="button" id="resetStylesBtn" class="btn btn-outline btn-sm">還原預設</button>
+          <h1>字幕外觀</h1>
+          <button type="button" id="resetStylesBtn" class="btn btn-ghost btn-sm">
+            <svg class="icon icon-sm" aria-hidden="true"><use href="icons/lucide-sprite.svg#rotate-ccw"/></svg>
+            還原預設
+          </button>
         </header>
 
-        <div class="style-preview-stage" aria-label="字幕即時預覽">
-          <div class="style-preview-caption">即時預覽</div>
+        <div class="style-preview-stage" aria-label="字幕預覽">
           <div id="stylePreviewBox" class="style-preview-lines">
             <div id="previewLinePrimary" class="preview-line preview-primary"></div>
             <div id="previewLineSecond" class="preview-line preview-second"></div>
           </div>
         </div>
 
-        <div class="card">
-          <h2>風格預設</h2>
-          <div id="stylePresets" class="preset-grid" role="group" aria-label="字幕外觀預設"></div>
-        </div>
+        <section class="group" aria-labelledby="presetHeading">
+          <h2 id="presetHeading">風格</h2>
+          <div id="stylePresets" class="preset-grid" role="group" aria-labelledby="presetHeading"></div>
+        </section>
 
-        <details id="advancedStyles" class="card details-card">
-          <summary>自訂字體、大小、顏色與位置細節</summary>
-          <div class="drawer-body">
-            <div class="style-section-label">文字</div>
-            <div class="form-grid">
-              <div class="form-row">
+        <details id="advancedStyles" class="disclosure">
+          <summary>
+            <svg class="icon icon-sm disclosure-chevron" aria-hidden="true"><use href="icons/lucide-sprite.svg#chevron-down"/></svg>
+            <span>自訂細節</span>
+          </summary>
+          <div class="disclosure-body">
+            <div class="rows">
+              <div class="row">
                 <label for="styleTextColor">字色</label>
                 <div class="color-picker-wrap">
-                  <input type="color" id="styleTextColor">
                   <span id="styleTextColorHex" class="mono-val"></span>
+                  <input type="color" id="styleTextColor">
                 </div>
               </div>
-              <div class="form-row">
+              <div class="row">
                 <label for="styleFontFamily">字體</label>
                 <select id="styleFontFamily"></select>
               </div>
-              <div class="form-row">
+              <div class="row">
                 <label for="styleLineHeight">行高</label>
                 <div class="range-wrap">
                   <input type="range" id="styleLineHeight" min="1.0" max="2.0" step="0.05">
                   <span id="styleLineHeightVal" class="mono-val">1.35</span>
                 </div>
               </div>
-              <div class="form-row">
+              <div class="row">
                 <label for="styleBold">粗體</label>
                 <label class="toggle-switch">
-                  <input type="checkbox" id="styleBold">
+                  <input type="checkbox" id="styleBold" role="switch">
                   <span class="toggle-slider"></span>
                 </label>
               </div>
-            </div>
-
-            <div class="style-section-label spaced">背景與描邊</div>
-            <div class="form-grid">
-              <div class="form-row">
+              <div class="row">
                 <label for="styleBgColor">背景色</label>
                 <div class="color-picker-wrap">
-                  <input type="color" id="styleBgColor">
                   <span id="styleBgColorHex" class="mono-val"></span>
+                  <input type="color" id="styleBgColor">
                 </div>
               </div>
-              <div class="form-row">
+              <div class="row">
                 <label for="styleBgOpacity">背景不透明度</label>
                 <div class="range-wrap">
                   <input type="range" id="styleBgOpacity" min="0" max="1" step="0.05">
                   <span id="styleBgOpacityVal" class="mono-val">50%</span>
                 </div>
               </div>
-              <div class="form-row">
-                <label for="styleOutlineEnabled">啟用描邊</label>
+              <div class="row">
+                <label for="styleOutlineEnabled">描邊</label>
                 <label class="toggle-switch">
-                  <input type="checkbox" id="styleOutlineEnabled">
+                  <input type="checkbox" id="styleOutlineEnabled" role="switch">
                   <span class="toggle-slider"></span>
                 </label>
               </div>
-              <div class="form-row">
+              <div class="row">
                 <label for="styleOutlineColor">描邊顏色</label>
                 <div class="color-picker-wrap">
-                  <input type="color" id="styleOutlineColor">
                   <span id="styleOutlineColorHex" class="mono-val"></span>
+                  <input type="color" id="styleOutlineColor">
                 </div>
               </div>
             </div>
@@ -314,20 +296,15 @@
       </section>
 
       <!-- ==================== #vocab ==================== -->
-      <section id="panel-vocab" class="panel" data-panel="vocab" hidden>
+      <section id="panel-vocab" class="panel panel-wide" data-panel="vocab" hidden>
         <header class="panel-header">
-          <div>
-            <h1>生詞本</h1>
-            <p class="panel-subtitle">依 CEFR 分級整理看過的英文影集單字，支援美式與英式發音朗讀。</p>
-          </div>
-          <div class="vocab-header-tools">
-            <label class="inline-select">
-              <span>發音口音</span>
-              <select id="pronunciationAccent">
-                <option value="en-US">美式英語 (US)</option>
-                <option value="en-GB">英式英語 (UK)</option>
-              </select>
-            </label>
+          <h1>生詞本</h1>
+          <div class="inline-select">
+            <label for="pronunciationAccent">發音</label>
+            <select id="pronunciationAccent">
+              <option value="en-US">美式</option>
+              <option value="en-GB">英式</option>
+            </select>
           </div>
         </header>
 
@@ -336,33 +313,40 @@
         <div class="vocab-layout">
           <aside class="vocab-episodes-col">
             <div class="search-box">
-              <input type="search" id="vocabSearch" placeholder="搜尋影集、單字或解釋…">
+              <svg class="icon icon-sm" aria-hidden="true"><use href="icons/lucide-sprite.svg#search"/></svg>
+              <input type="search" id="vocabSearch" placeholder="搜尋影集或單字" aria-label="搜尋影集或單字">
             </div>
             <div id="vocabEpisodeList" class="episode-list"></div>
           </aside>
 
           <div class="vocab-detail-col">
             <div id="vocabEmptyState" class="empty-state">
-              <div class="empty-icon">📖</div>
-              <h3>還沒有整理好的生詞本</h3>
-              <p>在 Netflix 播放英文影集時，點 Chrome 工具列的 MultiSub 圖示，按「整理本集單字」就會出現在這裡。</p>
+              <svg class="icon empty-icon" aria-hidden="true"><use href="icons/lucide-sprite.svg#book-open"/></svg>
+              <h3>還沒有生詞</h3>
+              <p>看英文影集時打開 MultiSub 選單，按「整理本集單字」。</p>
             </div>
 
             <div id="vocabDetailView" hidden>
               <div class="vocab-detail-header">
                 <div>
                   <h2 id="vocabEpisodeHeading"></h2>
-                  <p id="vocabEpisodeMeta" class="panel-subtitle"></p>
+                  <p id="vocabEpisodeMeta" class="hint"></p>
                 </div>
-                <div class="vocab-detail-actions">
-                  <button type="button" id="exportVocabCsvBtn" class="btn btn-outline btn-sm">匯出 CSV / Anki</button>
-                  <button type="button" id="exportVocabMdBtn" class="btn btn-outline btn-sm">匯出 Markdown</button>
-                  <button type="button" id="deleteVocabEpisodeBtn" class="btn btn-danger-ghost btn-sm">刪除這集</button>
+                <div class="actions-inline">
+                  <button type="button" id="exportVocabCsvBtn" class="btn btn-ghost btn-sm">
+                    <svg class="icon icon-sm" aria-hidden="true"><use href="icons/lucide-sprite.svg#download"/></svg>CSV／Anki
+                  </button>
+                  <button type="button" id="exportVocabMdBtn" class="btn btn-ghost btn-sm">
+                    <svg class="icon icon-sm" aria-hidden="true"><use href="icons/lucide-sprite.svg#download"/></svg>Markdown
+                  </button>
+                  <button type="button" id="deleteVocabEpisodeBtn" class="btn btn-danger-ghost btn-sm">
+                    <svg class="icon icon-sm" aria-hidden="true"><use href="icons/lucide-sprite.svg#trash-2"/></svg>刪除這集
+                  </button>
                 </div>
               </div>
 
               <div id="vocabLevelFilters" class="filter-pills" role="group" aria-label="CEFR 等級篩選"></div>
-              <div id="vocabWordCards" class="word-cards"></div>
+              <div id="vocabWordCards" class="word-list"></div>
             </div>
           </div>
         </div>
@@ -371,76 +355,69 @@
       <!-- ==================== #about ==================== -->
       <section id="panel-about" class="panel" data-panel="about" hidden>
         <header class="panel-header">
-          <div>
-            <h1>關於與支持</h1>
-            <p class="panel-subtitle">透明公開你的免費 AI 使用量，以及專案資訊與致謝。</p>
-          </div>
+          <h1>關於與支持</h1>
         </header>
 
-        <!-- Hero Transparency Card -->
-        <div class="card usage-hero-card">
-          <h2>你的免費 AI 使用統計</h2>
-          <p class="usage-intro">為了讓大家零門檻使用，MultiSub 內建的免費 AI 服務由作者自費支應 API 費用。</p>
-
-          <div class="stat-grid">
-            <div class="stat-tile">
-              <div class="stat-label">已處理字幕</div>
-              <div id="usageTotalLines" class="stat-value">0 句</div>
-            </div>
-            <div class="stat-tile">
-              <div class="stat-label">已觀看影片</div>
-              <div id="usageTotalEpisodes" class="stat-value">0 部</div>
-            </div>
-            <div class="stat-tile">
-              <div class="stat-label">累計估計 AI 費用</div>
-              <div id="usageTotalCost" class="stat-value stat-cost">US$0.0000（NT$0）</div>
-            </div>
-          </div>
-
-          <p id="usageSummarySentence" class="usage-sentence"></p>
-        </div>
-
-        <!-- Support Card -->
-        <div class="card support-card">
-          <h2>自由支持 MultiSub</h2>
-          <p class="support-copy">如果 MultiSub 幫助你在看劇時學到更多單字，歡迎依心意自由贊助，協助分擔免費 AI 的伺服器與 API 成本，讓這個小工具能長久免費運作。</p>
-          <a id="supportLink" class="btn btn-coffee" href="#" target="_blank" rel="noopener noreferrer">請作者喝杯咖啡 ☕ (Buy Me a Coffee)</a>
-        </div>
-
-        <!-- About & Credits Card -->
-        <div class="card about-card">
-          <h2>關於 MultiSub for Chrome</h2>
-          <dl class="about-list">
-            <div class="about-row">
-              <dt>版本</dt>
-              <dd id="aboutVersion">v1.1.0</dd>
-            </div>
-            <div class="about-row">
-              <dt>授權條款</dt>
-              <dd>MIT License（開源免費）</dd>
-            </div>
-            <div class="about-row">
-              <dt>原始碼與回報</dt>
-              <dd><a href="https://github.com/ncchen99/Multisub-Chrome" target="_blank" rel="noopener noreferrer" class="inline-link">github.com/ncchen99/Multisub-Chrome ↗</a></dd>
-            </div>
-            <div class="about-row">
-              <dt>隱私權政策</dt>
-              <dd><a href="https://github.com/ncchen99/Multisub-Chrome/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer" class="inline-link">檢視隱私權政策 ↗</a></dd>
-            </div>
-            <div class="about-row">
-              <dt>致謝</dt>
-              <dd>移植自原版 Safari / macOS MultiSub（作者 <a href="https://github.com/snch1211/multisub" target="_blank" rel="noopener noreferrer" class="inline-link">snch1211</a>），致上誠摯感謝。</dd>
-            </div>
+        <section class="group" aria-labelledby="usageHeading">
+          <h2 id="usageHeading">你的免費 AI 用量</h2>
+          <p class="hint">內建 AI 的費用由作者自行負擔。</p>
+          <dl class="stat-row">
+            <div><dt>已處理字幕</dt><dd id="usageTotalLines">0 句</dd></div>
+            <div><dt>已看影片</dt><dd id="usageTotalEpisodes">0 部</dd></div>
+            <div><dt>估計 AI 費用</dt><dd id="usageTotalCost">US$0.0000（NT$0）</dd></div>
           </dl>
-        </div>
+          <p id="usageSummarySentence" class="usage-sentence"></p>
+        </section>
+
+        <section class="group" aria-labelledby="supportHeading">
+          <h2 id="supportHeading">支持 MultiSub</h2>
+          <p class="body-copy">覺得好用的話，可以請作者喝杯咖啡，幫忙分擔伺服器和 AI 的費用。</p>
+          <a id="supportLink" class="btn btn-coffee" href="#" target="_blank" rel="noopener noreferrer">
+            <svg class="icon" aria-hidden="true"><use href="icons/lucide-sprite.svg#coffee"/></svg>
+            Buy Me a Coffee
+          </a>
+        </section>
+
+        <section class="group" aria-labelledby="aboutHeading">
+          <h2 id="aboutHeading">關於</h2>
+          <dl class="about-list">
+            <div class="about-row"><dt>版本</dt><dd id="aboutVersion">v1.1.2</dd></div>
+            <div class="about-row"><dt>授權</dt><dd>MIT License</dd></div>
+            <div class="about-row"><dt>原始碼</dt><dd><a href="https://github.com/ncchen99/Multisub-Chrome" target="_blank" rel="noopener noreferrer" class="inline-link">GitHub<svg class="icon icon-xs" aria-hidden="true"><use href="icons/lucide-sprite.svg#external-link"/></svg></a></dd></div>
+            <div class="about-row"><dt>隱私權</dt><dd><a href="https://github.com/ncchen99/Multisub-Chrome/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer" class="inline-link">隱私權政策<svg class="icon icon-xs" aria-hidden="true"><use href="icons/lucide-sprite.svg#external-link"/></svg></a></dd></div>
+            <div class="about-row"><dt>圖示</dt><dd><a href="https://lucide.dev" target="_blank" rel="noopener noreferrer" class="inline-link">Lucide<svg class="icon icon-xs" aria-hidden="true"><use href="icons/lucide-sprite.svg#external-link"/></svg></a>（ISC License）</dd></div>
+            <div class="about-row"><dt>致謝</dt><dd>移植自 Safari／macOS 版 MultiSub（<a href="https://github.com/snch1211/multisub" target="_blank" rel="noopener noreferrer" class="inline-link">snch1211</a>）</dd></div>
+          </dl>
+        </section>
       </section>
     </main>
   </div>
+
+  <dialog id="consentDialog" class="consent-dialog" aria-labelledby="consentTitle" aria-describedby="consentBody">
+    <div class="consent-head">
+      <svg class="icon consent-icon" aria-hidden="true"><use href="icons/lucide-sprite.svg#shield-check"/></svg>
+      <h2 id="consentTitle">使用內建 AI 前，先看資料怎麼處理</h2>
+    </div>
+    <ul id="consentBody" class="consent-list">
+      <li>要翻譯的字幕文字會送到 MultiSub 伺服器（multisub-api.ncchen99.workers.dev，Cloudflare 託管），再交給 Google Gemini 處理，必要時改用 Anthropic Claude。</li>
+      <li>為了計算每日額度，會送出一組由瀏覽器環境算出的裝置代碼（雜湊值）。伺服器只用加鹽雜湊過的 IP 計算額度，不保存原始 IP，用量紀錄隔天刪除。</li>
+      <li>翻譯結果在伺服器快取最多 30 天，重看同一集時直接使用。快取裡沒有帳號或裝置資訊。</li>
+      <li>不同意的話，可以改用自己的 API Key 或本機 Ollama，字幕不會經過 MultiSub 伺服器。</li>
+    </ul>
+    <div class="consent-foot">
+      <a href="https://github.com/ncchen99/Multisub-Chrome/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer" class="inline-link">隱私權政策<svg class="icon icon-xs" aria-hidden="true"><use href="icons/lucide-sprite.svg#external-link"/></svg></a>
+      <div class="actions-inline">
+        <button type="button" id="consentDeclineBtn" class="btn btn-outline">不同意</button>
+        <button type="button" id="consentAgreeBtn" class="btn btn-primary">同意並使用</button>
+      </div>
+    </div>
+  </dialog>
 
   <script src="shared.js"></script>
   <script src="lib/language-names.js"></script>
   <script src="lib/config.js"></script>
   <script src="lib/cloud-llm.js"></script>
+  <script src="ui-select.js"></script>
   <script src="options.js"></script>
 </body>
 </html>

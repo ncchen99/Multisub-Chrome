@@ -1144,6 +1144,7 @@ async function engineGet() {
     hasKeys: hasKeys,
     cloudConsent: Object.assign({}, config.cloudConsent),
     hostedConsent: config.hostedConsent || null,
+    hostedDeclined: config.hostedDeclined || null,
     onboardingCompleted: config.onboardingCompleted,
     engine: engine,
     engineReady: !!(engine && engine.active),
@@ -1164,14 +1165,28 @@ async function engineUseHosted(msg) {
   return { ok: true, engine: engine, engineReady: !!engine.ready, quota: quota, hostedUsage: hostedUsage };
 }
 
-// H-3: the options page's 「同意並啟用」. Records consent without changing
+// H-3: the options page consent dialog's 「同意並使用」. Records consent without changing
 // which engine is selected.
 async function hostedConsent() {
-  const saved = await MSConfig.updateConfig((c) => { MSConfig.recordHostedConsent(c); });
+  const saved = await MSConfig.updateConfig((c) => { MSConfig.recordHostedConsent(c); c.onboardingCompleted = true; });
   const engine = MSTranslator.engineStatus(saved, await MSConfig.loadSecrets());
   rememberEngine(engine);
   broadcastEngineChanged(engine);
   return { ok: true, engine: engine, hostedConsent: saved.hostedConsent };
+}
+
+// The first-run dialog's 「不同意」: nothing goes to the hosted service, and
+// the engine moves off hosted so only BYOK (advanced) can run.
+async function hostedDecline() {
+  const saved = await MSConfig.updateConfig((c) => {
+    MSConfig.recordHostedDecline(c);
+    c.onboardingCompleted = true;
+    if (c.engine === 'hosted' || c.engine === 'auto') c.engine = 'cloud';
+  });
+  const engine = MSTranslator.engineStatus(saved, await MSConfig.loadSecrets());
+  rememberEngine(engine);
+  broadcastEngineChanged(engine);
+  return { ok: true, engine: engine, hostedDeclined: saved.hostedDeclined };
 }
 
 async function hostedConsented() {
@@ -1437,6 +1452,7 @@ const PAGE_HANDLERS = {
   'engine-get': () => engineGet(),
   'engine-use-hosted': (msg) => engineUseHosted(msg),
   'hosted-consent': () => hostedConsent(),
+  'hosted-decline': () => hostedDecline(),
   'engine-test-and-save': (msg) => engineTestAndSave(msg),
   'engine-remove-key': (msg) => engineRemoveKey(msg),
   'engine-list-models': (msg) => engineListModels(msg),
@@ -1502,7 +1518,7 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     normalizeCode, buildCacheIndex, syncCacheIndex, pruneCache, cacheGroupOfKey, sanitizeAnnotations, optionsURL,
     pingNative, setPrefs, engineGet, engineUseHosted, engineTestAndSave, engineRemoveKey, engineListModels,
-    hostedRegisterSignals, hostedRefreshQuota, hostedTest, hostedUsageGet, hostedConsent,
+    hostedRegisterSignals, hostedRefreshQuota, hostedTest, hostedUsageGet, hostedConsent, hostedDecline,
     stylesSave, applyCacheDeleteRequest, organizeVocab, openOptions, fromExtensionPage
   };
 }

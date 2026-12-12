@@ -246,7 +246,7 @@
       const m = root.chrome && root.chrome.runtime && root.chrome.runtime.getManifest && root.chrome.runtime.getManifest();
       if (m && m.version) return String(m.version);
     } catch (e) { /* ignore */ }
-    return '1.1.1';
+    return '1.1.2';
   }
 
   function headerValue(h, name) {

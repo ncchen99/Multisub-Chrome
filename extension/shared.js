@@ -123,9 +123,6 @@
     fontScale: 1,
     bottomOffset: 10, // percent from the bottom of the player
     styles: DEFAULT_STYLES,
-    // Netflix's own subtitle element is hidden and MultiSub draws both lines,
-    // so the two never collide with Netflix's positioning.
-    mergedMode: true,
     // Timestamp of the last explicit change to mode/targetLang/annotateLevel;
     // compared with the app's config.prefs.updatedAt (newest wins).
     prefsUpdatedAt: 0
@@ -154,7 +151,7 @@
   const ERROR_TEXT = Object.freeze({
     'native-unavailable': '連不到 MultiSub 背景程式，請重新整理頁面再試一次',
     'engine-not-ready': '還沒設定 AI 引擎，點 Chrome 工具列的 MultiSub 圖示，到 MultiSub 設定頁設定',
-    'consent-required': '使用免費內建 AI 前需要你的同意：點 Chrome 工具列的 MultiSub 圖示，到設定頁按「同意並啟用」',
+    'consent-required': '使用免費內建 AI 前需要你的同意，請到 MultiSub 設定頁按「需要先同意使用條款」',
     'model-not-ready': '這個 AI 引擎還不能用，請到 MultiSub 設定頁檢查設定',
     'auth-failed': 'API Key 無效或已過期，請到 MultiSub 設定頁重新貼上',
     'quota-exceeded': '今日免費 AI 額度已用完（每日 6 集劇集或 3 部電影），明天會自動重置，或到設定填入自己的 API Key 繼續使用',
@@ -499,9 +496,9 @@
   // mode becomes DEFAULT_MODE, without touching prefsUpdatedAt. An install
   // from before modes existed (v1.0) has a stored object with neither a
   // `mode` nor a `prefsUpdatedAt` key: it starts in DEFAULT_MODE like a new
-  // install, and keeps its own mergedMode, which back then defaulted to off,
-  // so upgrading doesn't change its layout. (Objects written through
-  // storedSettings may lack `mode` too, but always carry prefsUpdatedAt.)
+  // install. (Objects written through storedSettings may lack `mode` too,
+  // but always carry prefsUpdatedAt.) The 1.1.1 mergedMode switch is gone:
+  // MultiSub always draws both lines.
   function mergeSettings(stored) {
     const s = stored && typeof stored === 'object' ? stored : null;
     const out = Object.assign({}, DEFAULT_SETTINGS, s || {});
@@ -513,10 +510,7 @@
     out.fontScale = Number(out.fontScale) > 0 ? Number(out.fontScale) : DEFAULT_SETTINGS.fontScale;
     out.bottomOffset = Number.isFinite(Number(out.bottomOffset)) ? Number(out.bottomOffset) : DEFAULT_SETTINGS.bottomOffset;
     out.prefsUpdatedAt = Number(out.prefsUpdatedAt) || 0;
-    const has = (key) => Object.prototype.hasOwnProperty.call(s, key);
-    const legacy = !!s && !has('mode') && !has('prefsUpdatedAt');
-    if (legacy) out.mergedMode = s.mergedMode === true;
-    else out.mergedMode = out.mergedMode !== false;
+    delete out.mergedMode;
     return out;
   }
 

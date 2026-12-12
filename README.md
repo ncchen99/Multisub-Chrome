@@ -6,11 +6,11 @@
 
 <p align="center">
   在 Google Chrome（Windows / macOS）看 Netflix 時，同時顯示兩種語言的字幕。<br>
-  <strong>v1.1.1 內建免費 AI</strong> — 免註冊、免填 API Key，安裝後在設定頁按一下同意，打開 Netflix 即享有雙語字幕、AI 翻譯、難字標註與生詞本。
+  <strong>v1.1.2 內建免費 AI</strong> — 免註冊、免填 API Key，第一次開設定頁時看完資料使用說明按同意，打開 Netflix 即享有雙語字幕、AI 翻譯、難字標註與生詞本。
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-1.1.1-16a34a" alt="Version 1.1.1">
+  <img src="https://img.shields.io/badge/Version-1.1.2-16a34a" alt="Version 1.1.2">
   <img src="https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4?logo=googlechrome&logoColor=white" alt="Chrome Manifest V3">
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-555555" alt="Windows & macOS">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a>
@@ -35,6 +35,15 @@
 | **AI 翻譯雙語字幕** | 原文字幕 + AI 翻譯的第二語言字幕（支援 12 種語言），自動擷取集數專有名詞表 | 內建免費 AI 開箱即用（亦支援自備金鑰 / Ollama） |
 | **生字標註** | 只留原文字幕，依你的 CEFR 程度（A2–C1）在難字／片語後面加上簡短意思 | 內建免費 AI 開箱即用（亦支援自備金鑰 / Ollama） |
 
+### v1.1.2 介面更新
+
+- 設定頁改成單層版面：字幕模式用三張附小預覽的選項卡挑選，下拉選單換成可用鍵盤操作（↑ ↓ Enter Esc）的自製元件。
+- 第一次開設定頁會跳出資料使用說明。不同意也能用自備金鑰，之後想改用內建 AI，按「需要先同意使用條款」就會再看到同一份說明。
+- 一切正常時不顯示狀態，只在連不上伺服器、金鑰無效、額度用完或還沒同意時提示怎麼處理。
+- 今日免費額度改成進度條（已用 N%），用完變紅色。已經開始處理的那一集不會中途跳出「額度用完」。
+- 外觀微調只留字幕大小和高度兩個滑桿，附即時預覽；拿掉「雙語合併顯示」和「拖曳調整位置」。原文字幕預設跟隨 Netflix。
+- 圖示統一換成 [Lucide](https://lucide.dev)（ISC License），以本機 SVG sprite 打包，不載入外部資源。
+
 ### v1.1.0 全新極簡體驗
 
 - **MultiSub 免費內建 AI**：安裝後無需設定任何 API Key 或註冊帳號，在設定頁同意資料使用說明後即提供 AI 字幕翻譯、生字標註與生詞本整理。
@@ -56,7 +65,7 @@
 - 免帳號、免金鑰，同意後即可使用，每日 6 點免費額度（6 集影集或 3 部電影）。
 
 ### 2. 進階：自備 API Key 或本機模型（BYOK / Ollama）
-若超過每日免費額度，或想指定特定模型／完全離線運作，可在 **設定頁 → 一般設定 →「進階：改用自己的 API Key 或本機模型 (BYOK / Ollama)」** 切換，隨時也可一鍵切回免費內建 AI：
+若超過每日免費額度，或想指定特定模型／完全離線運作，可在 **設定頁 → 一般設定 → AI 引擎 →「自備金鑰」** 切換，隨時也可一鍵切回免費內建 AI：
 
 | 服務 | 預設推薦模型 |
 |---|---|
@@ -93,7 +102,10 @@
 # 執行真實 Chrome 端對端（E2E）測試（驗證免費內建 AI、極簡 UI 與 BYOK 流程）
 ANTHROPIC_API_KEY="sk-ant-..." ./tests/run.sh --e2e
 
-# 打包 Chrome Web Store 上架用 zip（輸出至 dist/multisub-chrome-v1.1.1.zip）
+# 重新產生 Lucide 圖示 sprite（需要本機的 lucide-static 套件，見腳本開頭說明）
+node scripts/build-icons.mjs <lucide-static/icons 資料夾>
+
+# 打包 Chrome Web Store 上架用 zip（輸出至 dist/multisub-chrome-v1.1.2.zip）
 ./scripts/package.sh
 ```
 
@@ -108,5 +120,6 @@ ANTHROPIC_API_KEY="sk-ant-..." ./tests/run.sh --e2e
 ## 授權與致謝
 
 - 原始碼採用 [MIT License](LICENSE)。
+- 介面圖示來自 [Lucide](https://lucide.dev) v0.460.0（ISC License），打包在 `extension/icons/lucide-sprite.svg`，授權全文見 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 - 內建 CEFR 詞表（`extension/data/cefr-wordlist-en.txt`）之授權詳見 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)（C1/C2 部分為 CC BY-SA 4.0，僅適用於該資料檔）。
 - 特別感謝原作者 **[snch1211](https://github.com/snch1211)** 開發原版 [MultiSub](https://github.com/snch1211/multisub)；本專案由 **[ncchen99](https://github.com/ncchen99)** 移植為跨平台 Google Chrome 版本並維護免費 AI 服務。

@@ -1,4 +1,6 @@
-// Minimalist toolbar popup for MultiSub Chrome Extension. Loaded after shared.js.
+// Toolbar popup for MultiSub. Loaded after shared.js and ui-select.js.
+// Normal operation shows no status at all; only problems (and light
+// progress while a job runs) are surfaced.
 'use strict';
 
 const api = typeof browser !== 'undefined' ? browser : chrome;
@@ -109,6 +111,7 @@ api.storage.onChanged.addListener((changes, area) => {
 function buildStaticControls() {
   for (const lang of MS.LANGUAGES) $('targetLang').appendChild(option(lang.code, lang.label));
   for (const level of MS.LEVELS) $('annotateLevel').appendChild(option(level.id, level.label));
+  MSSelect.enhanceAll(document);
 
   const seg = $('modeSwitch');
   for (const m of MS.MODES) {
@@ -153,99 +156,81 @@ function setRadioGroup(group, selectedId) {
 // ---------------------------------------------------------------------------
 function render() {
   $('enabled').checked = settings.enabled;
-  const pill = $('headerPill');
-  pill.textContent = settings.enabled ? '已就緒' : '已關閉';
-  pill.className = 'header-pill' + (settings.enabled ? '' : ' off');
   renderMain();
   renderQuotaChip();
   renderDisplaySettings();
   renderStatus();
+  renderBanner();
 }
 
 function renderMain() {
   setRadioGroup($('modeSwitch'), settings.mode);
-  const mode = MS.modeById(settings.mode);
-  $('modeDesc').textContent = mode ? mode.desc : '';
   $('targetLang').value = settings.targetLang;
   $('annotateLevel').value = settings.annotateLevel;
   $('levelField').hidden = settings.mode !== 'annotate';
 }
 
+// Quota meter: share of today's free credits used. Green while some are
+// left, red at 100%. The 「額度用完」 alert only shows when a job was
+// actually refused: a title already unlocked today keeps working at 100%.
+function quotaUsedPercent(q) {
+  if (!q || typeof q.limit !== 'number' || q.limit <= 0 || typeof q.remaining !== 'number') return null;
+  const used = Math.max(0, Math.min(q.limit, q.limit - q.remaining));
+  return Math.round((used / q.limit) * 100);
+}
+
 function renderQuotaChip() {
-  const chip = $('quotaChip');
-  const chipText = $('quotaChipText');
+  const meter = $('quotaMeter');
   const banner = $('quotaExceededBanner');
   const eng = view.engine;
-
-  if (!eng || view.engineOk !== true) {
-    chip.hidden = true;
-    banner.hidden = true;
-    return;
+  const hosted = !!(eng && view.engineOk === true && eng.active === 'hosted' && !eng.needsConsent);
+  const pct = hosted ? quotaUsedPercent(view.quota) : null;
+  meter.hidden = pct == null;
+  if (pct != null) {
+    $('quotaMeterText').textContent = '已用 ' + pct + '%';
+    $('quotaMeterFill').style.width = pct + '%';
+    const bar = $('quotaMeterBar');
+    bar.setAttribute('aria-valuenow', String(pct));
+    bar.setAttribute('aria-valuetext', '已用 ' + pct + '%');
+    meter.classList.toggle('full', pct >= 100);
   }
+  const refused = hosted && !!(view.status && view.status.errorCode === 'quota-exceeded');
+  banner.hidden = !refused;
+  if (refused) $('quotaExceededText').textContent = '今日免費額度已用完' + resetTimeText(view.quota) + '。';
+}
 
-  const isHosted = eng.active === 'hosted';
-  const tabQuotaExceeded = !!(view.status && view.status.errorCode === 'quota-exceeded');
-  const quotaDepleted = isHosted && view.quota && typeof view.quota.remaining === 'number' && view.quota.remaining <= 0;
-
-  if (isHosted && (tabQuotaExceeded || quotaDepleted)) {
-    chip.hidden = true;
-    banner.hidden = false;
-    return;
-  }
-
-  banner.hidden = true;
-
-  if (isHosted && eng.needsConsent) {
-    chip.hidden = false;
-    chip.className = 'engine-chip byok';
-    chipText.textContent = '免費 AI · 尚未啟用（請到設定頁同意）';
-    return;
-  }
-
-  if (isHosted) {
-    chip.hidden = false;
-    chip.className = 'engine-chip';
-    if (view.quota && typeof view.quota.episodesLeft === 'number') {
-      chipText.textContent = '免費 AI · 今日剩餘 ' + view.quota.episodesLeft + ' 集 / ' + view.quota.moviesLeft + ' 部電影';
-    } else {
-      chipText.textContent = '免費 AI · 已就緒';
-    }
-    return;
-  }
-
-  if (eng.active === 'cloud') {
-    chip.hidden = false;
-    chip.className = 'engine-chip byok';
-    const label = eng.provider === 'custom'
-      ? '本機 / 自訂 · ' + (eng.model || 'OpenAI 相容')
-      : '自備金鑰 · ' + (eng.providerName || eng.provider);
-    chipText.textContent = label;
-    return;
-  }
-
-  chip.hidden = true;
+function resetTimeText(q) {
+  try {
+    const t = q && q.resetAt ? new Date(q.resetAt) : null;
+    if (t && !Number.isNaN(t.getTime())) return '，' + t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' 重置';
+  } catch (e) { /* ignore */ }
+  return '，明天重置';
 }
 
 function renderDisplaySettings() {
   if (document.activeElement !== $('fontScale')) $('fontScale').value = settings.fontScale;
   if (document.activeElement !== $('bottomOffset')) $('bottomOffset').value = settings.bottomOffset;
-  $('fontScaleValue').textContent = Math.round(settings.fontScale * 100) + '%';
-  $('bottomOffsetValue').textContent = settings.bottomOffset + '%';
-  const annotate = settings.mode === 'annotate';
-  const merged = $('mergedMode');
-  merged.checked = annotate || !!settings.mergedMode;
-  merged.disabled = annotate;
-  merged.parentElement.classList.toggle('disabled', annotate);
-  merged.parentElement.title = annotate ? '生字標註固定合併顯示' : '隱藏 Netflix 原本的字幕，兩行都由 MultiSub 顯示';
+  renderDisplayValues();
 }
 
-function setStatus(text, cls, action) {
-  const key = text + '|' + (cls || '') + '|' + (action ? action.label : '');
+function renderDisplayValues() {
+  $('fontScaleValue').textContent = Math.round(settings.fontScale * 100) + '%';
+  $('bottomOffsetValue').textContent = settings.bottomOffset + '%';
+  const lines = $('displayPreviewLines');
+  lines.style.fontSize = (11 * settings.fontScale).toFixed(1) + 'px';
+  lines.style.bottom = Math.max(2, settings.bottomOffset) + '%';
+}
+
+// Empty text hides the status line. `busy` adds a small spinner.
+function setStatus(text, cls, action, busy) {
+  text = text || '';
+  const key = text + '|' + (cls || '') + '|' + (action ? action.label : '') + '|' + !!busy;
   if (key === view.statusKey) return;
   view.statusKey = key;
   const node = $('statusText');
   node.textContent = text;
   node.className = 'status-text' + (cls ? ' ' + cls : '');
+  $('statusSpinner').hidden = !(busy && text);
   const button = $('statusAction');
   button.hidden = !action;
   if (action) {
@@ -257,24 +242,16 @@ function setStatus(text, cls, action) {
 }
 
 function renderStatus() {
-  if (!settings.enabled) { setStatus('MultiSub 已關閉'); return; }
-  if (!view.hasPermission) { setStatus('允許存取 Netflix 後就會開始'); return; }
-  if (!view.isNetflix) { setStatus('打開 Netflix 播放影片就會開始'); return; }
+  if (!settings.enabled || !view.hasPermission || !view.isNetflix) { setStatus(''); return; }
   const st = view.status;
-  if (!st) {
-    setStatus(view.statusFailed
-      ? '重新整理這個 Netflix 分頁即可啟用'
-      : '—');
-    return;
-  }
-  if (!st.onWatchPage) { setStatus('播放影片後就會顯示字幕'); return; }
-  if (st.mode && st.mode !== settings.mode) { setStatus('切換中…'); return; }
+  if (!st || !st.onWatchPage) { setStatus(''); return; }
+  if (st.mode && st.mode !== settings.mode) { setStatus('切換中…', '', null, true); return; }
   const lang = MS.languageName(settings.targetLang);
-  const progress = st.totalCues ? ' ' + st.translatedCount + ' / ' + st.totalCues + ' 句' : '';
+  const progress = st.totalCues ? ' ' + st.translatedCount + ' / ' + st.totalCues : '';
   switch (st.status) {
     case 'waiting-tracks':
     case 'fetching':
-      setStatus('正在讀取字幕…');
+      setStatus('讀取字幕中…', '', null, true);
       return;
     case 'ready':
       if (st.secondState === 'none') {
@@ -284,50 +261,47 @@ function renderStatus() {
       } else if (st.secondState === 'failed') {
         setStatus('官方' + lang + '字幕讀取失敗', 'err', { label: '重新整理', run: reloadNetflixTab });
       } else {
-        setStatus('Netflix 字幕已載入', 'ok');
+        setStatus('');
       }
       return;
     case 'translating':
-      setStatus('翻譯中' + progress);
+      setStatus('翻譯中' + progress, '', null, true);
       return;
     case 'annotating':
-      setStatus('標註中' + progress);
+      setStatus('標註中' + progress, '', null, true);
       return;
-    case 'done': {
-      const annotate = (st.jobKind || st.mode) === 'annotate';
+    case 'done':
       if (st.partialMissing > 0 && st.totalCues) {
-        const verb = annotate ? '標註' : '翻譯';
-        setStatus('已' + verb + ' ' + (st.totalCues - st.partialMissing) + ' / ' + st.totalCues + ' 句，其餘稍後補上');
+        setStatus('還有 ' + st.partialMissing + ' 句稍後補上', '', null, true);
       } else {
-        setStatus(annotate ? '標註完成' : '翻譯完成', 'ok');
+        setStatus('');
       }
       return;
-    }
     case 'passthrough':
-      setStatus('原文已經是' + lang + '，不用' + (settings.mode === 'annotate' ? '標註' : '翻譯'));
+      setStatus('');
       return;
     case 'fallback':
       if (settings.mode === 'netflix') {
         setStatus('沒抓到字幕，請重新整理頁面', 'err', { label: '重新整理', run: reloadNetflixTab });
-      } else if (st.errorCode) {
-        setStatus(MS.errorText(st.errorCode), st.errorCode === 'quota-exceeded' ? '' : 'err');
+      } else if (st.errorCode && st.errorCode !== 'quota-exceeded') {
+        setStatus(MS.errorText(st.errorCode), 'err');
       } else {
-        setStatus(settings.mode === 'annotate' ? '改為逐句標註' : '改為逐句翻譯');
+        setStatus('');
       }
       return;
     case 'error':
       if (st.errorCode === 'quota-exceeded') {
-        setStatus('今日免費 AI 額度已用完', '');
+        setStatus(''); // the quota alert says it
       } else if (st.errorCode === 'consent-required') {
-        setStatus('使用免費 AI 前請先同意', 'err', { label: '前往設定', run: () => openOptionsAndClose('general') });
+        setStatus('使用內建 AI 前需要你的同意', 'err', { label: '前往同意', run: () => openOptionsAndClose('general') });
       } else if (st.errorCode === 'engine-not-ready') {
-        setStatus('尚未設定自備 AI 引擎', 'err', { label: '前往設定', run: () => openOptionsAndClose('general') });
+        setStatus('還沒設定 AI 引擎', 'err', { label: '前往設定', run: () => openOptionsAndClose('general') });
       } else {
         setStatus(MS.errorText(st.errorCode), 'err');
       }
       return;
     default:
-      setStatus('—');
+      setStatus('');
   }
 }
 
@@ -342,6 +316,12 @@ function renderBanner() {
     action = { label: '重新整理', run: reloadNetflixTab };
   } else if (view.engineOk === false) {
     text = MS.errorText('native-unavailable') + (view.engineDetail ? '（' + view.engineDetail + '）' : '');
+  } else if (view.engineOk === true && view.engine && view.engine.active === 'hosted' && view.engine.needsConsent) {
+    text = '使用內建 AI 前，需要先同意資料使用說明';
+    action = { label: '前往同意', run: () => openOptionsAndClose('general') };
+  } else if (view.engineOk === true && view.engine && !view.engine.active) {
+    text = '還沒設定 AI 引擎。內建 AI 或自備金鑰擇一即可';
+    action = { label: '前往設定', run: () => openOptionsAndClose('general') };
   }
   const key = text + '|' + (action ? action.label : '');
   if (key === view.bannerKey) return;
@@ -418,7 +398,7 @@ async function refreshTab() {
   const showNetflix = !view.isNetflix && view.hasPermission;
   $('openNetflix').hidden = !showNetflix;
   $('openNetflixSep').hidden = !showNetflix;
-  if (status) $('dragMode').checked = !!status.dragMode;
+  $('vocabSection').hidden = !(status && status.onWatchPage);
   renderBanner();
   renderQuotaChip();
   renderStatus();
@@ -436,12 +416,12 @@ function renderTracks() {
   if (key !== view.tracksKey) {
     view.tracksKey = key;
     select.textContent = '';
-    select.appendChild(option(AUTO_TRACK_VALUE, '自動（跟著 Netflix）'));
+    select.appendChild(option(AUTO_TRACK_VALUE, '跟隨 Netflix'));
     for (const t of tracks) {
       select.appendChild(option(t.id, t.label + (t.forced ? '（強制）' : '') + (/closed/i.test(t.trackType) ? '（CC）' : '')));
     }
   }
-  if (document.activeElement !== select) {
+  if (!MSSelect.isBusy(select)) {
     select.value = st.sourceMode === 'manual' && st.activeTrackId ? st.activeTrackId : AUTO_TRACK_VALUE;
   }
 }
@@ -453,11 +433,6 @@ async function onTrackPicked() {
     if (value === AUTO_TRACK_VALUE) await api.tabs.sendMessage(view.tab.id, { type: 'set-track-auto' });
     else await api.tabs.sendMessage(view.tab.id, { type: 'set-track', trackId: value });
   } catch (e) { /* tab gone */ }
-}
-
-async function setDragMode(enabled) {
-  if (!view.tab) return;
-  try { await api.tabs.sendMessage(view.tab.id, { type: 'set-drag-mode', enabled: enabled }); } catch (e) { /* tab gone */ }
 }
 
 async function notifyEngineChanged() {
@@ -697,17 +672,6 @@ async function onOpenVocab() {
   }
 }
 
-async function onOpenStyles() {
-  const hint = $('openStylesHint');
-  hint.textContent = '';
-  hint.className = 'hint';
-  const res = await openOptionsAndClose('styles');
-  if (!res || !res.ok) {
-    hint.textContent = '無法開啟字幕外觀設定頁';
-    hint.className = 'hint err';
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Wiring
 // ---------------------------------------------------------------------------
@@ -726,13 +690,13 @@ function bindEvents() {
 
   $('fontScale').addEventListener('input', (e) => {
     settings = Object.assign({}, settings, { fontScale: parseFloat(e.target.value) });
-    $('fontScaleValue').textContent = Math.round(settings.fontScale * 100) + '%';
+    renderDisplayValues();
     previewDisplay();
     saveSettingsSoon();
   });
   $('bottomOffset').addEventListener('input', (e) => {
     settings = Object.assign({}, settings, { bottomOffset: parseInt(e.target.value, 10) });
-    $('bottomOffsetValue').textContent = settings.bottomOffset + '%';
+    renderDisplayValues();
     previewDisplay();
     saveSettingsSoon();
   });
@@ -742,17 +706,18 @@ function bindEvents() {
       saveSettingsNow();
     });
   }
-  $('mergedMode').addEventListener('change', (e) => {
-    settings = Object.assign({}, settings, { mergedMode: e.target.checked });
+  $('resetDisplay').addEventListener('click', () => {
+    settings = Object.assign({}, settings, {
+      fontScale: MS.DEFAULT_SETTINGS.fontScale, bottomOffset: MS.DEFAULT_SETTINGS.bottomOffset
+    });
+    renderDisplaySettings();
+    previewDisplay();
     saveSettingsNow();
   });
-  $('dragMode').addEventListener('change', (e) => setDragMode(e.target.checked));
   $('sourceTrack').addEventListener('change', onTrackPicked);
-  $('openStyles').addEventListener('click', onOpenStyles);
   $('organizeVocab').addEventListener('click', onOrganizeVocab);
   $('openVocab').addEventListener('click', onOpenVocab);
   $('openOptions').addEventListener('click', () => openOptionsAndClose('general'));
-  $('openAbout').addEventListener('click', () => openOptionsAndClose('about'));
   $('openNetflix').addEventListener('click', () => {
     api.tabs.create({ url: 'https://www.netflix.com/' }).catch(() => {});
     window.close();

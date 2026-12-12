@@ -333,7 +333,10 @@
       cloudConsent: {},
       // H-3: when the user agreed to send subtitles to the MultiSub hosted
       // service (ms since epoch), or null. Nothing reaches the server before.
-      hostedConsent: null
+      hostedConsent: null,
+      // When the user answered 「不同意」 in the first-run consent dialog
+      // (ms since epoch), or null. Only decides whether the dialog shows again.
+      hostedDeclined: null
     };
   }
 
@@ -345,6 +348,14 @@
   /** Mutates and returns `config`. */
   function recordHostedConsent(config, timestamp) {
     config.hostedConsent = typeof timestamp === 'number' ? timestamp : Date.now();
+    config.hostedDeclined = null;
+    return config;
+  }
+
+  /** Mutates and returns `config`: the user said no in the first-run dialog. */
+  function recordHostedDecline(config, timestamp) {
+    config.hostedConsent = null;
+    config.hostedDeclined = typeof timestamp === 'number' ? timestamp : Date.now();
     return config;
   }
 
@@ -472,6 +483,8 @@
     out.cloudConsent = consent;
     out.hostedConsent = typeof r.hostedConsent === 'number' && Number.isFinite(r.hostedConsent) && r.hostedConsent > 0
       ? r.hostedConsent : null;
+    out.hostedDeclined = out.hostedConsent == null && typeof r.hostedDeclined === 'number' && Number.isFinite(r.hostedDeclined) && r.hostedDeclined > 0
+      ? r.hostedDeclined : null;
     if (ENGINE_IDS.includes(r.engine)) {
       out.engine = r.engine;
     } else if (r.engine == null && Object.keys(consent).length > 0) {
@@ -601,6 +614,7 @@
     consentKey: consentKey,
     hasHostedConsent: hasHostedConsent,
     recordHostedConsent: recordHostedConsent,
+    recordHostedDecline: recordHostedDecline,
     hasCloudConsent: hasCloudConsent,
     recordCloudConsent: recordCloudConsent,
     createStore: createStore,

@@ -128,20 +128,3 @@
 html.multisub-native-hidden .player-timedtext {
   display: none !important;
 }
-
-/* Drag-to-position, toggled by content.js only while the popup's drag
-   checkbox is on (set-drag-mode). Scoped to this modifier class rather than
-   the base #multisub-text rule so pointer-events stays 'none' (inherited from
-   #multisub-overlay, click-through to the player) whenever drag mode is off.
-   It must not touch #multisub-text's base `display` rule, which content.js
-   overrides inline to show and hide the line. */
-#multisub-overlay.multisub-drag-enabled #multisub-text {
-  pointer-events: auto;
-  cursor: grab;
-  outline: 1px dashed rgba(255, 255, 255, 0.6);
-  outline-offset: 2px;
-}
-
-#multisub-overlay.multisub-drag-enabled #multisub-text:active {
-  cursor: grabbing;
-}

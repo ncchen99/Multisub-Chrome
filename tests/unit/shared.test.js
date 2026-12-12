@@ -133,7 +133,7 @@ test('mergeSettings: defaults and validation', () => {
   assert.equal(d.mode, 'netflix');
   assert.equal(d.enabled, true);
   assert.equal(d.annotateLevel, 'B1');
-  assert.equal(d.mergedMode, true);
+  assert.equal('mergedMode' in d, false, 'the merged-display switch was removed');
   assert.equal(d.prefsUpdatedAt, 0);
   assert.equal(d.targetLang, MS.DEFAULT_SETTINGS.targetLang);
   assert.deepEqual(d.styles, Object.assign({}, MS.DEFAULT_STYLES));
@@ -153,11 +153,9 @@ test('mergeSettings: defaults and validation', () => {
   assert.deepEqual([ok.mode, ok.annotateLevel, ok.targetLang, ok.fontScale, ok.bottomOffset], ['annotate', 'C1', 'ja', 1.5, 0]);
 });
 
-test('mergeSettings: v1.0 legacy objects keep their own mergedMode (default off)', () => {
-  assert.equal(MS.mergeSettings({ fontScale: 1.2 }).mergedMode, false);
-  assert.equal(MS.mergeSettings({ mergedMode: true }).mergedMode, true);
-  assert.equal(MS.mergeSettings({ prefsUpdatedAt: 0 }).mergedMode, true, 'modern object');
-  assert.equal(MS.mergeSettings({ prefsUpdatedAt: 0, mergedMode: false }).mergedMode, false);
+test('mergeSettings: a stored mergedMode (removed in 1.1.2) is dropped', () => {
+  assert.equal('mergedMode' in MS.mergeSettings({ fontScale: 1.2, mergedMode: false }), false);
+  assert.equal('mergedMode' in MS.mergeSettings({ prefsUpdatedAt: 0, mergedMode: true }), false);
 });
 
 test('storedSettings drops unchosen shared prefs, keeps chosen ones', () => {
