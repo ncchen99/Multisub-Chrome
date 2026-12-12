@@ -263,11 +263,18 @@ test('matchAnnotations builds ordered segments; longer match wins ties', () => {
   assert.deepEqual(MS.matchAnnotations('abc', null), [{ text: 'abc' }]);
 });
 
-test('module constants', () => {
+test('module constants and hosted helpers', () => {
   assert.ok(Object.isFrozen(MS));
   assert.deepEqual(MS.MODES.map((m) => m.id), ['netflix', 'translate', 'annotate']);
   assert.deepEqual(MS.MODES.map((m) => m.short), ['Netflix 字幕', 'AI 翻譯', '生字標註']);
   assert.deepEqual(MS.LEVELS.map((l) => l.id), ['A2', 'B1', 'B2', 'C1']);
   assert.equal(MS.LANGUAGES.length, 12);
   assert.deepEqual(MS.NETFLIX_ORIGINS, ['*://*.netflix.com/*']);
+  assert.equal(MS.HOSTED_API_BASE, 'https://multisub-api.ncchen99.workers.dev');
+  assert.equal(MS.SUPPORT_URL, 'https://buymeacoffee.com/ncchen');
+  assert.ok(MS.ERROR_TEXT['quota-exceeded']);
+  assert.ok(MS.FATAL_CODES.includes('quota-exceeded'));
+  const sig = MS.collectDeviceSignals();
+  assert.equal(typeof sig, 'object');
+  assert.equal(typeof sig.hasWindowSignals, 'boolean');
 });

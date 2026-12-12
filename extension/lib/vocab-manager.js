@@ -83,6 +83,7 @@
     const code = error && error.code;
     if (code === 'engine-not-ready') return '還沒設定 AI 引擎，請到「一般設定」設定。';
     if (code === 'model-not-ready') return '這個 AI 引擎還不能用，請到「一般設定」檢查設定。';
+    if (code === 'quota-exceeded') return '今日免費 AI 額度已用完，明天會自動重置，或到「一般設定」改用自己的 API Key。';
     if (error && (error.name === 'AbortError' || code === 'cancelled')) return '整理中斷了。';
     return String((error && (error.detail || error.message)) || '發生未知錯誤。');
   }
@@ -276,6 +277,8 @@
       let words;
       try {
         words = await translator.extractVocabulary({
+          movieId: movieId,
+          totalCues: pending.lines.length,
           lines: pending.lines,
           targetLang: pending.targetLang,
           progress: async (done, total) => {

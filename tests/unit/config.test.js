@@ -133,13 +133,48 @@ test('normalizeConfig migrates legacy plain "custom" consent to the saved addres
   assert.equal(c.cloud.provider, 'custom');
 });
 
-test('normalizeConfig defaults: unknown provider, bad engine, prefs', () => {
+test('normalizeConfig defaults: unknown provider, bad engine, legacy consent migration, prefs', () => {
   const c = Config.normalizeConfig({ cloud: { provider: 'skynet', model: 5 }, engine: 'quantum', prefs: { mode: 'translate', updatedAt: 'x' } });
   assert.deepEqual(c.cloud, { provider: 'anthropic', model: '', baseURL: '' });
-  assert.equal(c.engine, 'auto');
+  assert.equal(c.engine, 'hosted');
   assert.deepEqual(c.prefs, { updatedAt: 0, mode: 'translate' });
   assert.equal(c.onboardingCompleted, false);
   assert.deepEqual(Config.normalizeConfig(null), Config.defaultConfig());
+  assert.equal(Config.defaultConfig().engine, 'hosted');
+
+  // Legacy v1.0 config with recorded BYOK consent and no explicit engine migrates to 'auto'
+  const legacy = Config.normalizeConfig({ cloudConsent: { anthropic: 100 } });
+  assert.equal(legacy.engine, 'auto');
+});
+
+test('resolvedEngine: hosted default, auto fallback, explicit cloud requires BYOK', () => {
+  const fresh = Config.resolvedEngine(Config.defaultConfig(), {});
+  assert.equal(fresh.kind, 'hosted');
+  assert.equal(fresh.active, 'hosted');
+  assert.equal(fresh.ready, true);
+  assert.equal(fresh.label, 'MultiSub 免費 AI');
+
+  // 'auto' with no BYOK falls back to hosted; with valid BYOK uses cloud
+  const autoNoByok = Config.resolvedEngine({ engine: 'auto' }, {});
+  assert.equal(autoNoByok.kind, 'hosted');
+  assert.equal(autoNoByok.active, 'hosted');
+
+  const autoByok = Config.resolvedEngine(
+    { engine: 'auto', cloud: { provider: 'anthropic', model: '' }, cloudConsent: { anthropic: 1 } },
+    { anthropic: 'sk-ant-test' }
+  );
+  assert.equal(autoByok.kind, 'cloud');
+  assert.equal(autoByok.active, 'cloud');
+  assert.equal(autoByok.ready, true);
+
+  // Explicit 'cloud' never falls back to hosted
+  const cloudMissingKey = Config.resolvedEngine(
+    { engine: 'cloud', cloud: { provider: 'anthropic', model: '' }, cloudConsent: { anthropic: 1 } },
+    {}
+  );
+  assert.equal(cloudMissingKey.kind, 'cloud');
+  assert.equal(cloudMissingKey.active, undefined);
+  assert.equal(cloudMissingKey.ready, false);
 });
 
 test('resolvedModel uses the trimmed setting else provider default', () => {

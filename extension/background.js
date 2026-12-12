@@ -43,6 +43,7 @@ const bootErrors = [];
       'lib/lexicon.js',
       'lib/prompts.js',
       'lib/cloud-llm.js',
+      'lib/hosted-llm.js',
       'lib/translator.js',
       'lib/vocab-manager.js'
     );
@@ -86,9 +87,10 @@ const GLOSSARY_MIN_PAIRS = 8; // below this, a glossary pass isn't worth the ext
 // shouldn't count toward MAX_CACHED_EPISODES).
 const TITLE_META_PREFIX = 'mstitle:';
 
-// Cloud providers answer fast and in parallel. "local" is what an unknown
-// engine counts as: one request at a time.
+// Hosted & cloud providers answer fast and in parallel. "local" is what an
+// unknown engine counts as: one request at a time.
 const ENGINE_PROFILES = {
+  hosted: { batch: 24, workers: 4 },
   cloud: { batch: 24, workers: 3 },
   local: { batch: 12, workers: 1 }
 };
@@ -105,7 +107,9 @@ const RETRY_DELAYS_MS = [2000, 6000];
 const TRANSIENT_CODES = new Set(['rate-limited', 'network', 'provider-error']);
 // Codes no other chunk can get past (the engine itself isn't usable), so the
 // whole job stops. Anything else only costs the chunk that hit it.
-const FATAL_CODES = new Set(['auth-failed', 'engine-not-ready', 'model-not-ready', 'native-unavailable']);
+const FATAL_CODES = new Set((typeof MS !== 'undefined' && MS.FATAL_CODES) || [
+  'auth-failed', 'engine-not-ready', 'model-not-ready', 'native-unavailable', 'quota-exceeded'
+]);
 // ...unless chunks keep failing one after another, which means the service
 // is down rather than one batch being odd.
 const MAX_CONSECUTIVE_CHUNK_FAILURES = 3;
@@ -171,7 +175,9 @@ async function currentEngine() {
 }
 
 function profileFor(engine) {
-  return engine && engine.active === 'cloud' ? ENGINE_PROFILES.cloud : ENGINE_PROFILES.local;
+  if (engine && engine.active === 'hosted') return ENGINE_PROFILES.hosted;
+  if (engine && engine.active === 'cloud') return ENGINE_PROFILES.cloud;
+  return ENGINE_PROFILES.local;
 }
 
 function sleep(ms) {
@@ -373,6 +379,7 @@ async function startJob(conn, msg) {
     sourceLang: sourceLang,
     level: level,
     lines: lines,
+    totalCues: Number(msg.totalCues) > 0 ? Math.floor(Number(msg.totalCues)) : n,
     referenceLines: Array.isArray(msg.referenceLines) && msg.referenceLines.length === n
       ? msg.referenceLines.map((r) => (r == null ? null : String(r))) : null,
     starts: Array.isArray(msg.starts) && msg.starts.length === n ? msg.starts.map(Number) : null,
@@ -566,6 +573,7 @@ async function runChunk(job, chunk) {
     // is ready: sending both would just burn tokens.
     const reference = !glossary && job.referenceLines ? job.referenceLines.slice(start, end) : null;
     const translations = await MSTranslator.translate({
+      movieId: job.movieId, totalCues: job.totalCues,
       lines: lines, targetLang: job.targetLang, reference: reference, glossary: glossary
     });
     if (!Array.isArray(translations)) throw codedError('provider-error', 'reply has no translations');
@@ -578,6 +586,8 @@ async function runChunk(job, chunk) {
     });
   } else {
     const annotations = await MSTranslator.annotate({
+      movieId: job.movieId,
+      totalCues: job.totalCues,
       lines: lines,
       // Two read-only lines before the chunk, so a chunk boundary never
       // strands a pronoun or a sentence split across cues.
@@ -658,7 +668,9 @@ async function resolveGlossary(movieId, targetLang, sourceLang, lines, reference
     if (stale()) return null;
     const segment = pairs.slice(i, i + GLOSSARY_SEGMENT_SIZE);
     try {
-      const glossary = await MSTranslator.extractGlossary({ pairs: segment, targetLang: targetLang });
+      const glossary = await MSTranslator.extractGlossary({
+        movieId: movieId, totalCues: lines.length, pairs: segment, targetLang: targetLang
+      });
       if (glossary && typeof glossary === 'object') {
         for (const term of Object.keys(glossary)) {
           const translation = glossary[term];
@@ -735,10 +747,13 @@ async function runLine(conn, msg, kind, text, targetLang, level, cacheId) {
   try {
     let result;
     if (kind === 'translate') {
-      const translations = await MSTranslator.translate({ lines: [text], targetLang: targetLang });
+      const translations = await MSTranslator.translate({
+        movieId: msg.movieId || 'fallback', lines: [text], targetLang: targetLang
+      });
       result = Array.isArray(translations) && translations[0] != null ? String(translations[0]) : '';
     } else {
       const annotations = await MSTranslator.annotate({
+        movieId: msg.movieId || 'fallback',
         lines: [text], context: [], reference: [null],
         // `sourceLang` is an optional extra on the 'line' message.
         sourceLang: String(msg.sourceLang || ''), targetLang: targetLang, level: level
@@ -937,12 +952,38 @@ async function applyCacheDeleteRequest(req) {
 // Engine / settings handlers
 // ---------------------------------------------------------------------------
 
+async function readHostedSnapshot(engine) {
+  let quota = null;
+  let hostedUsage = null;
+  if (typeof MSHostedLLM !== 'undefined') {
+    try {
+      const cached = await MSHostedLLM.getCachedQuota();
+      quota = cached.quota || null;
+      if (engine && engine.active === 'hosted' && quota && (Date.now() - cached.updatedAt) > MSHostedLLM.QUOTA_STALE_MS) {
+        MSHostedLLM.getQuota().catch(() => {});
+      }
+    } catch (e) { /* best effort */ }
+    try {
+      hostedUsage = await MSHostedLLM.getUsage();
+    } catch (e) { /* best effort */ }
+  }
+  return { quota: quota, hostedUsage: hostedUsage };
+}
+
 // The reply content.js and the popup read every minute (and the popup every
-// few seconds): overlay styles, shared prefs and the engine status.
+// few seconds): overlay styles, shared prefs, engine status, and hosted quota/usage.
 async function pingNative() {
   const { config, engine } = await engineStatusNow();
   rememberEngine(engine);
-  const reply = { ok: true, styles: config.styles, engine: engine };
+  const { quota, hostedUsage } = await readHostedSnapshot(engine);
+  const reply = {
+    ok: true,
+    styles: config.styles,
+    engine: engine,
+    engineReady: !!(engine && engine.active),
+    quota: quota,
+    hostedUsage: hostedUsage
+  };
   if (config.prefs) reply.prefs = config.prefs;
   return reply;
 }
@@ -989,6 +1030,7 @@ async function engineGet() {
   for (const id of MSCloudLLM.PROVIDER_IDS) hasKeys[id] = !!secrets[id];
   const engine = MSTranslator.engineStatus(config, secrets);
   rememberEngine(engine);
+  const { quota, hostedUsage } = await readHostedSnapshot(engine);
   return {
     ok: true,
     cloud: config.cloud,
@@ -996,8 +1038,63 @@ async function engineGet() {
     hasKeys: hasKeys,
     cloudConsent: Object.assign({}, config.cloudConsent),
     onboardingCompleted: config.onboardingCompleted,
-    engine: engine
+    engine: engine,
+    engineReady: !!(engine && engine.active),
+    quota: quota,
+    hostedUsage: hostedUsage
   };
+}
+
+async function engineUseHosted() {
+  const saved = await MSConfig.updateConfig((c) => {
+    c.engine = 'hosted';
+  });
+  const engine = MSTranslator.engineStatus(saved, await MSConfig.loadSecrets());
+  rememberEngine(engine);
+  broadcastEngineChanged(engine);
+  const { quota, hostedUsage } = await readHostedSnapshot(engine);
+  return { ok: true, engine: engine, engineReady: true, quota: quota, hostedUsage: hostedUsage };
+}
+
+async function hostedRegisterSignals(msg) {
+  if (typeof MSHostedLLM === 'undefined') return { ok: false, error: 'native-unavailable' };
+  try {
+    const res = await MSHostedLLM.saveDeviceSignals(msg && msg.signals);
+    return { ok: true, upgraded: !!res.upgraded, quota: res.quota || null };
+  } catch (e) {
+    // Registration is best-effort during page init; don't surface noisy errors.
+    const cached = await MSHostedLLM.getCachedQuota().catch(() => ({ quota: null }));
+    return { ok: true, upgraded: false, quota: cached.quota || null, detail: errorDetail(e) };
+  }
+}
+
+async function hostedRefreshQuota() {
+  if (typeof MSHostedLLM === 'undefined') return { ok: false, error: 'native-unavailable' };
+  try {
+    const quota = await MSHostedLLM.getQuota();
+    return { ok: true, quota: quota };
+  } catch (e) {
+    return { ok: false, error: e && e.code ? normalizeCode(e.code) : 'network', detail: errorDetail(e), quota: e && e.quota ? e.quota : null };
+  }
+}
+
+async function hostedTest(msg) {
+  if (typeof MSHostedLLM === 'undefined') return { ok: false, error: 'native-unavailable' };
+  try {
+    const res = await MSHostedLLM.testEngine((msg && msg.targetLang) || 'zh-TW');
+    return { ok: true, latencyMs: res.latencyMs, sample: res.sample, model: res.model, quota: res.quota };
+  } catch (e) {
+    return { ok: false, error: e && e.code ? normalizeCode(e.code) : 'provider-error', detail: errorDetail(e), quota: e && e.quota ? e.quota : null };
+  }
+}
+
+async function hostedUsageGet() {
+  if (typeof MSHostedLLM === 'undefined') return { ok: false, error: 'native-unavailable' };
+  const [usage, cached] = await Promise.all([
+    MSHostedLLM.getUsage(),
+    MSHostedLLM.getCachedQuota()
+  ]);
+  return { ok: true, usage: usage, quota: cached.quota || null };
 }
 
 // The key a test / model list should use: the one typed in, else (when
@@ -1054,7 +1151,7 @@ async function engineTestAndSave(msg) {
   else if (provider === 'custom' && !key) await MSConfig.removeSecret('custom');
   const saved = await MSConfig.updateConfig((c) => {
     c.cloud = { provider: provider, model: model, baseURL: provider === 'custom' ? baseURL : (c.cloud.baseURL || '') };
-    if (c.engine === 'local') c.engine = 'auto';
+    c.engine = 'cloud';
     if (msg.consentAccepted === true || !MSConfig.hasCloudConsent(c, provider, baseURL)) {
       MSConfig.recordCloudConsent(c, provider, baseURL);
     }
@@ -1119,7 +1216,7 @@ async function broadcastEngineChanged(engine) {
 // ---------------------------------------------------------------------------
 // Options page
 // ---------------------------------------------------------------------------
-const OPTIONS_PAGES = new Set(['welcome', 'general', 'styles', 'vocab', 'cache']);
+const OPTIONS_PAGES = new Set(['welcome', 'general', 'styles', 'vocab', 'cache', 'about']);
 
 function optionsURL(destination) {
   const d = String(destination || '').replace(/^#/, '');
@@ -1210,9 +1307,13 @@ function fromExtensionPage(sender) {
 
 const PAGE_HANDLERS = {
   'engine-get': () => engineGet(),
+  'engine-use-hosted': () => engineUseHosted(),
   'engine-test-and-save': (msg) => engineTestAndSave(msg),
   'engine-remove-key': (msg) => engineRemoveKey(msg),
   'engine-list-models': (msg) => engineListModels(msg),
+  'hosted-refresh-quota': () => hostedRefreshQuota(),
+  'hosted-test': (msg) => hostedTest(msg),
+  'hosted-usage-get': () => hostedUsageGet(),
   'styles-save': (msg) => stylesSave(msg),
   'cache-list': async () => ({ ok: true, entries: await syncCacheIndex() }),
   'cache-delete': async (msg) => { await applyCacheDeleteRequest(msg); return { ok: true }; },
@@ -1234,6 +1335,8 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   switch (msg.type) {
     case 'ping-native':
       return reply(sendResponse, pingNative());
+    case 'hosted-register-signals':
+      return reply(sendResponse, hostedRegisterSignals(msg));
     case 'set-prefs':
       return reply(sendResponse, setPrefs(msg.prefs));
     case 'open-app':
@@ -1269,7 +1372,8 @@ globalThis.__multisubBackgroundReady = true;
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     normalizeCode, buildCacheIndex, cacheGroupOfKey, sanitizeAnnotations, optionsURL,
-    pingNative, setPrefs, engineGet, engineTestAndSave, engineRemoveKey, engineListModels,
+    pingNative, setPrefs, engineGet, engineUseHosted, engineTestAndSave, engineRemoveKey, engineListModels,
+    hostedRegisterSignals, hostedRefreshQuota, hostedTest, hostedUsageGet,
     stylesSave, applyCacheDeleteRequest, organizeVocab, openOptions, fromExtensionPage
   };
 }

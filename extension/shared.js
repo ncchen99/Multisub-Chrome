@@ -156,12 +156,80 @@
     'engine-not-ready': '還沒設定 AI 引擎，點 Chrome 工具列的 MultiSub 圖示，到 MultiSub 設定頁設定',
     'model-not-ready': '這個 AI 引擎還不能用，請到 MultiSub 設定頁檢查設定',
     'auth-failed': 'API Key 無效或已過期，請到 MultiSub 設定頁重新貼上',
+    'quota-exceeded': '今日免費 AI 額度已用完（每日 6 集劇集或 3 部電影），明天會自動重置，或到設定填入自己的 API Key 繼續使用',
     'rate-limited': 'AI 服務的額度用完或請求太頻繁，請稍後再試',
     'network': '連不上 AI 服務，請檢查網路',
     'provider-error': 'AI 服務暫時出錯，請稍後再試'
   });
 
+  // Errors that cannot be recovered by retrying other chunks in the same job.
+  const FATAL_CODES = Object.freeze([
+    'auth-failed', 'engine-not-ready', 'model-not-ready', 'native-unavailable', 'quota-exceeded'
+  ]);
+
+  const HOSTED_API_BASE = 'https://multisub-api.ncchen99.workers.dev';
+  const SUPPORT_URL = 'https://buymeacoffee.com/ncchen';
+
   const NETFLIX_ORIGINS = Object.freeze(['*://*.netflix.com/*']);
+
+  // Collects stable, non-PII hardware/browser signals in a window context
+  // (popup, options, or content script) so the background worker can compute
+  // a deterministic device fingerprint for the free hosted AI daily quota.
+  // Never includes a random per-install UUID. Safe to call anywhere.
+  function collectDeviceSignals() {
+    const signals = { hasWindowSignals: false };
+    try {
+      const scr = root.screen;
+      if (scr && typeof scr.width === 'number') {
+        signals.screenWidth = scr.width;
+        signals.screenHeight = scr.height;
+        signals.colorDepth = scr.colorDepth;
+        signals.hasWindowSignals = true;
+      }
+    } catch (e) { /* no screen */ }
+    try {
+      if (typeof root.devicePixelRatio === 'number') {
+        signals.devicePixelRatio = Math.round(root.devicePixelRatio * 100) / 100;
+      }
+    } catch (e) { /* ignore */ }
+    try {
+      const nav = root.navigator;
+      if (nav) {
+        if (typeof nav.hardwareConcurrency === 'number') signals.hardwareConcurrency = nav.hardwareConcurrency;
+        if (typeof nav.deviceMemory === 'number') signals.deviceMemory = nav.deviceMemory;
+        if (typeof nav.platform === 'string') signals.platform = nav.platform;
+        if (typeof nav.language === 'string') signals.language = nav.language;
+      }
+    } catch (e) { /* no navigator */ }
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (typeof tz === 'string' && tz) signals.timezone = tz;
+    } catch (e) { /* no Intl */ }
+    try {
+      const doc = root.document;
+      if (doc && typeof doc.createElement === 'function') {
+        const canvas = doc.createElement('canvas');
+        const gl = canvas && (canvas.getContext('webgl') || canvas.getContext('experimental-webgl'));
+        if (gl) {
+          const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+          if (dbg) {
+            const vendor = gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL);
+            const renderer = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+            if (typeof vendor === 'string') signals.webglVendor = vendor;
+            if (typeof renderer === 'string') signals.webglRenderer = renderer;
+          }
+          const lose = gl.getExtension('WEBGL_lose_context');
+          if (lose && typeof lose.loseContext === 'function') lose.loseContext();
+        }
+      }
+    } catch (e) { /* WebGL unavailable */ }
+    try {
+      if (root.chrome && root.chrome.runtime && root.chrome.runtime.id) {
+        signals.extId = String(root.chrome.runtime.id);
+      }
+    } catch (e) { /* no runtime */ }
+    return signals;
+  }
 
   // ---------------------------------------------------------------------------
   // Languages
@@ -625,7 +693,11 @@
     MODES: MODES,
     LEVELS: LEVELS,
     ERROR_TEXT: ERROR_TEXT,
+    FATAL_CODES: FATAL_CODES,
+    HOSTED_API_BASE: HOSTED_API_BASE,
+    SUPPORT_URL: SUPPORT_URL,
     NETFLIX_ORIGINS: NETFLIX_ORIGINS,
+    collectDeviceSignals: collectDeviceSignals,
     CACHE_PREFIX: CACHE_PREFIX,
     GLOSSARY_PREFIX: GLOSSARY_PREFIX,
     ANNOTATE_PREFIX: ANNOTATE_PREFIX,

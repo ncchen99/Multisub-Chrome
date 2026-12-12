@@ -113,7 +113,7 @@
   // from Netflix gets this many more tries at the full track.
   const FALLBACK_RECOVERY_MAX = 2;
   // Errors that a different engine setup can fix: retry when it changes.
-  const ENGINE_FIXABLE_CODES = new Set(['engine-not-ready', 'model-not-ready', 'auth-failed', 'native-unavailable']);
+  const ENGINE_FIXABLE_CODES = new Set(['engine-not-ready', 'model-not-ready', 'auth-failed', 'native-unavailable', 'quota-exceeded']);
   // Errors that may clear up by themselves: retry after a pause.
   const AUTO_RETRY_CODES = new Set(['rate-limited', 'network', 'provider-error', 'native-unavailable']);
 
@@ -123,7 +123,7 @@
     toastTitle: 'MultiSub 已開啟',
     // Mode and language, e.g. 「Netflix 雙語字幕・繁體中文」.
     toastBody: (mode, lang) => MS.modeById(mode).label + '・' + MS.languageName(lang),
-    toastHint: '點 Safari 工具列的 MultiSub 按鈕可以換模式。',
+    toastHint: '點 Chrome 工具列的 MultiSub 按鈕可以換模式。',
     toastClose: '關閉',
     // A job that finished with some chunks failed (see background.js runJob).
     partial: (kind, retrying) => 'MultiSub：有部分字幕' + (kind === 'annotate' ? '標註' : '翻譯') +
@@ -384,6 +384,17 @@
       Promise.resolve(api.runtime.sendMessage({ type: 'set-prefs', prefs: MS.prefsOf(s) })).catch(() => {});
     } catch (e) { /* background unreachable; the next ping pushes again */ }
   }
+
+  // Register stable browser/hardware signals once (non-blocking) so the
+  // background worker computes the deterministic hosted AI device fingerprint.
+  function registerHostedSignals() {
+    try {
+      const signals = MS.collectDeviceSignals && MS.collectDeviceSignals();
+      if (!signals) return;
+      Promise.resolve(api.runtime.sendMessage({ type: 'hosted-register-signals', signals: signals })).catch(() => {});
+    } catch (e) { /* ignore */ }
+  }
+  registerHostedSignals();
 
   // Startup: settings first, then ask native right away so styles,
   // preferences and the engine status apply without waiting for the
@@ -867,6 +878,7 @@
       type: 'job',
       kind: kind,
       movieId: state.urlMovieId,
+      totalCues: state.cues.length,
       sourceLang: primaryLanguage(),
       targetLang: settings.targetLang,
       lines: state.cues.map((c) => c.text),
@@ -1112,10 +1124,16 @@
     // The local model works one line at a time (and a burst of requests on
     // a cold start would each load it). The tick asks again for whatever
     // line is on screen once the one in flight returns.
-    const cloud = !!(state.engine && state.engine.active === 'cloud');
-    if (!cloud && state.fallbackInflight.size) return;
+    const parallel = !!(state.engine && (state.engine.active === 'cloud' || state.engine.active === 'hosted'));
+    if (!parallel && state.fallbackInflight.size) return;
     state.fallbackInflight.add(key);
-    const msg = { type: 'line', kind: kind, text: text, targetLang: settings.targetLang };
+    const msg = {
+      type: 'line',
+      kind: kind,
+      movieId: state.urlMovieId || 'fallback',
+      text: text,
+      targetLang: settings.targetLang
+    };
     if (kind === 'annotate') {
       msg.level = settings.annotateLevel;
       // Optional extra: the language Netflix's player reported, if any.
@@ -1366,6 +1384,7 @@
     overlayOriginal.style.display = frame.top ? 'flex' : 'none';
     overlayText.style.display = frame.bottom ? 'flex' : 'none';
     overlayHint.textContent = hint;
+    overlayHint.classList.toggle('multisub-hint-calm', state.errorCode === 'quota-exceeded');
     overlayHint.style.display = hint ? 'block' : 'none';
   }
 
@@ -1820,6 +1839,7 @@
     const titleInfo = (await requestEpisodeTitle(movieId)) || extractEpisodeTitleFallback();
     const payload = {
       movieId: movieId,
+      totalCues: state.cues.length,
       seriesTitle: titleInfo.seriesTitle || movieId,
       episodeTitle: titleInfo.episodeTitle,
       seasonNumber: titleInfo.seasonNumber,

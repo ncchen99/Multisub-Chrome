@@ -91,6 +91,14 @@
   border-radius: 6px;
 }
 
+#multisub-hint.multisub-hint-calm {
+  color: rgba(245, 245, 247, 0.92);
+  background: rgba(24, 24, 28, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  padding: 6px 14px;
+  border-radius: 99px;
+}
+
 /* Annotate mode: a term in the original line gets a quiet dotted underline
    in its own colour, followed by the gloss in a smaller accent-coloured span.
    The gloss keeps the line's outline (a blur-free text-shadow, see

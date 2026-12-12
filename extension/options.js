@@ -1,6 +1,10 @@
-// MultiSub for Chrome — Full-page Options & Vocabulary Dashboard.
+// MultiSub for Chrome — Minimalist Options, Styles, Vocabulary & About Dashboard.
 // Loaded after shared.js, lib/language-names.js, lib/config.js, lib/cloud-llm.js.
 'use strict';
+
+// Single top-level constant for easy editing.
+const SUPPORT_URL = 'https://buymeacoffee.com/ncchen';
+const USD_TO_TWD = 32;
 
 const api = typeof browser !== 'undefined' ? browser : chrome;
 const MS = globalThis.MS;
@@ -8,7 +12,7 @@ const MSConfig = globalThis.MSConfig;
 const MSCloudLLM = globalThis.MSCloudLLM;
 const $ = (id) => document.getElementById(id);
 
-const VALID_TABS = new Set(['welcome', 'general', 'styles', 'vocab', 'cache']);
+const VALID_TABS = new Set(['general', 'styles', 'vocab', 'about']);
 const CUSTOM_MODEL_OPTION = '__custom__';
 
 const FONT_OPTIONS = [
@@ -17,11 +21,67 @@ const FONT_OPTIONS = [
   { title: '襯線體', css: 'Georgia, "Noto Serif TC", "PMingLiU", serif' }
 ];
 
+const STYLE_PRESETS = [
+  {
+    id: 'classic',
+    name: '經典雙語',
+    desc: '平衡清晰白字與半透黑底',
+    styles: Object.assign({}, MS.DEFAULT_STYLES)
+  },
+  {
+    id: 'minimal',
+    name: '極簡純白',
+    desc: '無底框純白字，清爽不擋畫面',
+    styles: {
+      textColor: '#ffffff',
+      backgroundColor: '#000000',
+      backgroundOpacity: 0,
+      outlineEnabled: true,
+      outlineColor: '#000000',
+      fontFamily: FONT_OPTIONS[1].css,
+      lineHeight: 1.3,
+      boldEnabled: false
+    }
+  },
+  {
+    id: 'cinema',
+    name: '電影院',
+    desc: '柔和暖金襯線字體與影院底色',
+    styles: {
+      textColor: '#ffd966',
+      backgroundColor: '#000000',
+      backgroundOpacity: 0.65,
+      outlineEnabled: true,
+      outlineColor: '#000000',
+      fontFamily: FONT_OPTIONS[2].css,
+      lineHeight: 1.4,
+      boldEnabled: false
+    }
+  },
+  {
+    id: 'focus',
+    name: '學習專注',
+    desc: '高對比粗體深底，生字標註最清楚',
+    styles: {
+      textColor: '#ffffff',
+      backgroundColor: '#0b1020',
+      backgroundOpacity: 0.8,
+      outlineEnabled: true,
+      outlineColor: '#000000',
+      fontFamily: FONT_OPTIONS[1].css,
+      lineHeight: 1.45,
+      boldEnabled: true
+    }
+  }
+];
+
 const state = {
   tab: 'general',
   settings: MS.mergeSettings(null),
   styles: Object.assign({}, MS.DEFAULT_STYLES),
-  engineData: null, // { cloud, hasKeys, cloudConsent, onboardingCompleted, engine }
+  engineData: null, // { cloud, engineKind, hasKeys, cloudConsent, onboardingCompleted, engine, quota, hostedUsage }
+  quota: null,
+  hostedUsage: null,
   fetchedModels: {}, // provider -> string[]
   vocabEpisodes: [],
   vocabStatuses: [],
@@ -55,15 +115,18 @@ function option(value, label) {
 }
 
 // ---------------------------------------------------------------------------
-// Navigation
+// Navigation (with #welcome and #cache hash compatibility)
 // ---------------------------------------------------------------------------
-function tabFromHash() {
-  const h = String(window.location.hash || '').replace(/^#/, '');
-  return VALID_TABS.has(h) ? h : 'general';
+function resolveHashRoute() {
+  const raw = String(window.location.hash || '').replace(/^#/, '');
+  if (raw === 'welcome') return { tab: 'general', openCache: false };
+  if (raw === 'cache') return { tab: 'general', openCache: true };
+  return { tab: VALID_TABS.has(raw) ? raw : 'general', openCache: false };
 }
 
-function showTab(tab) {
-  state.tab = VALID_TABS.has(tab) ? tab : 'general';
+function showTab(tab, opts) {
+  const target = VALID_TABS.has(tab) ? tab : 'general';
+  state.tab = target;
   for (const link of document.querySelectorAll('.nav-item')) {
     const on = link.dataset.tab === state.tab;
     link.classList.toggle('active', on);
@@ -72,13 +135,23 @@ function showTab(tab) {
   for (const panel of document.querySelectorAll('.panel')) {
     panel.hidden = panel.dataset.panel !== state.tab;
   }
+  if (state.tab === 'general') {
+    refreshEngine();
+    refreshCache();
+    if (opts && opts.openCache) {
+      const drawer = $('advancedCache');
+      if (drawer) {
+        drawer.open = true;
+        drawer.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+  }
   if (state.tab === 'vocab') refreshVocab();
-  if (state.tab === 'cache') refreshCache();
-  if (state.tab === 'general') refreshEngine();
+  if (state.tab === 'about') refreshAboutUsage();
 }
 
 // ---------------------------------------------------------------------------
-// Shared Preferences (mode / targetLang / annotateLevel)
+// Shared Preferences
 // ---------------------------------------------------------------------------
 async function savePrefs(patch) {
   state.settings = Object.assign({}, state.settings, patch, { prefsUpdatedAt: Date.now() });
@@ -88,15 +161,18 @@ async function savePrefs(patch) {
 }
 
 function syncPrefControls() {
-  $('welcomeMode').value = state.settings.mode;
-  $('welcomeLang').value = state.settings.targetLang;
   $('genMode').value = state.settings.mode;
   $('genTargetLang').value = state.settings.targetLang;
   $('genAnnotateLevel').value = state.settings.annotateLevel;
 }
 
+function renderWelcomeTip() {
+  const completed = !!(state.engineData && state.engineData.onboardingCompleted);
+  $('welcomeTip').hidden = completed;
+}
+
 // ---------------------------------------------------------------------------
-// AI Engine Settings
+// AI Engine (Default Free Hosted AI + Collapsed BYOK Drawer)
 // ---------------------------------------------------------------------------
 function selectedProviderId() {
   return $('aiProvider').value || 'anthropic';
@@ -111,17 +187,132 @@ function updateEngineHeaderPill() {
   const eng = state.engineData && state.engineData.engine;
   const pill = $('engineStatusPill');
   const dot = $('navEngineDot');
-  if (eng && eng.active) {
+  const badge = $('hostedActiveBadge');
+  const switchBtn = $('switchToHostedBtn');
+
+  if (eng && eng.active === 'hosted') {
     pill.className = 'status-pill ok';
-    const label = [eng.providerName || eng.provider, eng.model].filter(Boolean).join(' · ');
-    $('engineStatusText').textContent = '就緒：' + label;
+    $('engineStatusText').textContent = '免費內建 AI · 運作中';
     dot.hidden = false;
     dot.className = 'nav-dot';
+    badge.className = 'hero-badge ok';
+    badge.textContent = '運作中';
+    switchBtn.hidden = true;
+  } else if (eng && eng.active === 'cloud') {
+    pill.className = 'status-pill ok';
+    const label = [eng.providerName || eng.provider, eng.model].filter(Boolean).join(' · ');
+    $('engineStatusText').textContent = '自備金鑰：' + label;
+    dot.hidden = false;
+    dot.className = 'nav-dot';
+    badge.className = 'hero-badge byok';
+    badge.textContent = '目前使用自備金鑰';
+    switchBtn.hidden = false;
   } else {
     pill.className = 'status-pill warn';
-    $('engineStatusText').textContent = '尚未設定 AI 引擎';
+    $('engineStatusText').textContent = '自備 AI 引擎尚未就緒';
     dot.hidden = false;
     dot.className = 'nav-dot warn';
+    badge.className = 'hero-badge byok';
+    badge.textContent = '未啟用';
+    switchBtn.hidden = false;
+  }
+}
+
+function renderQuotaCard() {
+  const q = state.quota;
+  const summary = $('quotaSummaryText');
+  const resetHint = $('quotaResetHint');
+  const bar = $('quotaProgressBar');
+  const fill = $('quotaBarFill');
+
+  if (!q || typeof q.limit !== 'number') {
+    summary.textContent = '今日免費額度：每日 6 點（可看 6 集影集 或 3 部電影）';
+    resetHint.textContent = '';
+    fill.style.width = '100%';
+    fill.className = 'quota-bar-fill';
+    return;
+  }
+
+  const limit = Math.max(1, q.limit);
+  const remaining = Math.max(0, Math.min(limit, Number(q.remaining) || 0));
+  const episodesLeft = typeof q.episodesLeft === 'number' ? q.episodesLeft : remaining;
+  const moviesLeft = typeof q.moviesLeft === 'number' ? q.moviesLeft : Math.floor(remaining / 2);
+
+  summary.textContent = '今日免費額度：剩餘 ' + remaining + ' / ' + limit +
+    ' 點（可看 ' + episodesLeft + ' 集影集 或 ' + moviesLeft + ' 部電影）';
+
+  if (q.resetAt) {
+    try {
+      const t = new Date(q.resetAt);
+      if (!Number.isNaN(t.getTime())) {
+        resetHint.textContent = '下次重置：' + t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      }
+    } catch (e) { resetHint.textContent = ''; }
+  } else {
+    resetHint.textContent = '';
+  }
+
+  const pct = Math.round((remaining / limit) * 100);
+  bar.setAttribute('aria-valuemax', String(limit));
+  bar.setAttribute('aria-valuenow', String(remaining));
+  fill.style.width = pct + '%';
+  fill.className = 'quota-bar-fill' + (remaining === 0 ? ' empty' : remaining <= 2 ? ' low' : '');
+}
+
+function showHostedTestResult(cls, text) {
+  const box = $('hostedTestResult');
+  box.className = 'result-box ' + cls;
+  box.textContent = text;
+  box.hidden = false;
+}
+
+async function onHostedTest() {
+  const btn = $('hostedTestBtn');
+  btn.disabled = true;
+  btn.textContent = '測試中…';
+  showHostedTestResult('info', '正在連線至 MultiSub 免費 AI 服務…');
+  try {
+    const res = await send({ type: 'hosted-test', targetLang: state.settings.targetLang || 'zh-TW' });
+    if (!res || !res.ok) {
+      if (res && res.quota) { state.quota = res.quota; renderQuotaCard(); }
+      showHostedTestResult('err', '測試失敗：' + ((res && res.detail) || MS.errorText(res && res.error)));
+      return;
+    }
+    if (res.quota) {
+      state.quota = res.quota;
+      renderQuotaCard();
+    }
+    showHostedTestResult('ok', '連線正常！（回應時間 ' + res.latencyMs + ' ms，試譯：「' + res.sample + '」）');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '測試連線';
+  }
+}
+
+async function onHostedRefreshQuota() {
+  const btn = $('hostedRefreshQuotaBtn');
+  btn.disabled = true;
+  btn.textContent = '更新中…';
+  try {
+    const res = await send({ type: 'hosted-refresh-quota' });
+    if (res && res.ok && res.quota) {
+      state.quota = res.quota;
+      renderQuotaCard();
+    } else if (res && !res.ok) {
+      showHostedTestResult('err', '無法取得額度：' + (res.detail || MS.errorText(res.error)));
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '重新整理額度';
+  }
+}
+
+async function onSwitchToHosted() {
+  const res = await send({ type: 'engine-use-hosted' });
+  if (res && res.ok) {
+    if (res.quota) state.quota = res.quota;
+    showHostedTestResult('ok', '已切回 MultiSub 免費內建 AI。');
+    await refreshEngine();
   }
 }
 
@@ -407,7 +598,11 @@ async function refreshEngine() {
   if (!res || !res.ok) return;
   const firstLoad = !state.engineData;
   state.engineData = res;
+  if (res.quota) state.quota = res.quota;
+  if (res.hostedUsage) state.hostedUsage = res.hostedUsage;
+  renderWelcomeTip();
   updateEngineHeaderPill();
+  renderQuotaCard();
   if (firstLoad && res.cloud && res.cloud.provider) {
     $('aiProvider').value = res.cloud.provider;
     renderProviderFields(true);
@@ -417,7 +612,7 @@ async function refreshEngine() {
 }
 
 // ---------------------------------------------------------------------------
-// Subtitle Styles
+// Subtitle Styles & Visual Presets
 // ---------------------------------------------------------------------------
 function hexToRgba(hex, alpha) {
   const clean = String(hex || '#000000').replace('#', '');
@@ -435,6 +630,53 @@ function buildOutlineShadow(color) {
     '-1px 1px 0 ' + color, '0 1px 0 ' + color, '1px 1px 0 ' + color,
     '0 2px 4px rgba(0, 0, 0, 0.7)'
   ].join(', ');
+}
+
+function stylesMatchPreset(a, b) {
+  return a.textColor.toLowerCase() === b.textColor.toLowerCase() &&
+    a.backgroundColor.toLowerCase() === b.backgroundColor.toLowerCase() &&
+    Math.abs(Number(a.backgroundOpacity) - Number(b.backgroundOpacity)) < 0.01 &&
+    !!a.outlineEnabled === !!b.outlineEnabled &&
+    a.outlineColor.toLowerCase() === b.outlineColor.toLowerCase() &&
+    a.fontFamily === b.fontFamily &&
+    Math.abs(Number(a.lineHeight) - Number(b.lineHeight)) < 0.01 &&
+    !!a.boldEnabled === !!b.boldEnabled;
+}
+
+function buildStylePresets() {
+  const grid = $('stylePresets');
+  grid.textContent = '';
+  for (const preset of STYLE_PRESETS) {
+    const btn = el('button', 'preset-card');
+    btn.type = 'button';
+    btn.dataset.preset = preset.id;
+
+    const swatch = el('div', 'preset-swatch');
+    const bg = hexToRgba(preset.styles.backgroundColor, preset.styles.backgroundOpacity);
+    const shadow = preset.styles.outlineEnabled ? buildOutlineShadow(preset.styles.outlineColor) : 'none';
+    for (const sample of ['Hello world', '雙語字幕預覽']) {
+      const line = el('span', 'preset-swatch-line', sample);
+      line.style.color = preset.styles.textColor;
+      line.style.backgroundColor = bg;
+      line.style.fontFamily = preset.styles.fontFamily;
+      line.style.fontWeight = preset.styles.boldEnabled ? '700' : '400';
+      line.style.textShadow = shadow;
+      swatch.appendChild(line);
+    }
+
+    btn.appendChild(swatch);
+    btn.appendChild(el('span', 'preset-name', preset.name));
+    btn.appendChild(el('span', 'preset-desc', preset.desc));
+    btn.addEventListener('click', () => updateStyle(Object.assign({}, preset.styles)));
+    grid.appendChild(btn);
+  }
+}
+
+function updateActivePresetCard() {
+  for (const card of document.querySelectorAll('#stylePresets .preset-card')) {
+    const preset = STYLE_PRESETS.find((p) => p.id === card.dataset.preset);
+    card.classList.toggle('active', !!preset && stylesMatchPreset(state.styles, preset.styles));
+  }
 }
 
 function renderStyleControls() {
@@ -455,6 +697,7 @@ function renderStyleControls() {
   $('styleOutlineColor').disabled = !s.outlineEnabled;
   $('styleOutlineColorHex').textContent = s.outlineColor.toUpperCase();
   renderStylePreview();
+  updateActivePresetCard();
 }
 
 function renderStylePreview() {
@@ -766,7 +1009,7 @@ async function refreshVocab() {
 }
 
 // ---------------------------------------------------------------------------
-// Cache Management (快取管理)
+// Cache Management (inside collapsible drawer on #general)
 // ---------------------------------------------------------------------------
 function formatBytes(bytes) {
   if (bytes < 1024) return bytes + ' B';
@@ -777,9 +1020,11 @@ function formatBytes(bytes) {
 function renderCache() {
   const entries = state.cacheEntries || [];
   const totalBytes = entries.reduce((sum, e) => sum + (e.bytes || 0), 0);
-  $('cacheSummary').textContent = entries.length
+  const label = entries.length
     ? entries.length + ' 筆快取 · 共 ' + formatBytes(totalBytes)
     : '0 筆快取';
+  $('cacheSummary').textContent = label;
+  $('cacheSummaryPill').textContent = label;
   $('clearAllCacheBtn').disabled = !entries.length;
   $('cacheEmptyState').hidden = entries.length > 0;
 
@@ -836,54 +1081,92 @@ async function refreshCache() {
 }
 
 // ---------------------------------------------------------------------------
+// About & Usage Transparency (#about)
+// ---------------------------------------------------------------------------
+function formatCostDisplay(costUsd) {
+  const usd = Math.max(0, Number(costUsd) || 0);
+  const twd = usd * USD_TO_TWD;
+  if (usd === 0) {
+    return { usdText: 'US$0.0000', twdText: 'NT$0', full: 'US$0.0000（NT$0）' };
+  }
+  const usdText = 'US$' + usd.toFixed(4);
+  const twdText = twd < 1 ? '約 < NT$1' : '約 NT$' + twd.toFixed(2);
+  return { usdText: usdText, twdText: twdText, full: usdText + '（' + twdText + '）' };
+}
+
+function renderAboutUsage() {
+  const u = state.hostedUsage || { totalLines: 0, totalEpisodes: 0, totalCostUsd: 0 };
+  const lines = Number(u.totalLines) || 0;
+  const episodes = Number(u.totalEpisodes) || 0;
+  const cost = formatCostDisplay(u.totalCostUsd);
+
+  $('usageTotalLines').textContent = lines.toLocaleString() + ' 句';
+  $('usageTotalEpisodes').textContent = episodes.toLocaleString() + ' 部';
+  $('usageTotalCost').textContent = cost.full;
+
+  $('usageSummarySentence').textContent =
+    '自開始使用以來，MultiSub 免費 AI 已為你處理了 ' + lines.toLocaleString() +
+    ' 句字幕（' + episodes.toLocaleString() + ' 部影片），累計約消耗 ' +
+    cost.usdText + '（' + cost.twdText + '）的 AI 費用。';
+}
+
+async function refreshAboutUsage() {
+  const res = await send({ type: 'hosted-usage-get' });
+  if (res && res.ok) {
+    state.hostedUsage = res.usage || null;
+    if (res.quota) state.quota = res.quota;
+    renderAboutUsage();
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Init & Wiring
 // ---------------------------------------------------------------------------
 function populateStaticOptions() {
-  for (const selectId of ['welcomeMode', 'genMode']) {
-    const s = $(selectId);
-    for (const m of MS.MODES) s.appendChild(option(m.id, m.label));
-  }
-  for (const selectId of ['welcomeLang', 'genTargetLang']) {
-    const s = $(selectId);
-    for (const l of MS.LANGUAGES) s.appendChild(option(l.code, l.label));
-  }
-  for (const lv of MS.LEVELS) {
-    $('genAnnotateLevel').appendChild(option(lv.id, lv.label));
-  }
+  for (const m of MS.MODES) $('genMode').appendChild(option(m.id, m.label));
+  for (const l of MS.LANGUAGES) $('genTargetLang').appendChild(option(l.code, l.label));
+  for (const lv of MS.LEVELS) $('genAnnotateLevel').appendChild(option(lv.id, lv.label));
   for (const id of MSCloudLLM.PROVIDER_IDS) {
     const p = MSCloudLLM.PROVIDERS[id];
     $('aiProvider').appendChild(option(id, p.displayName));
   }
-  for (const f of FONT_OPTIONS) {
-    $('styleFontFamily').appendChild(option(f.css, f.title));
-  }
+  for (const f of FONT_OPTIONS) $('styleFontFamily').appendChild(option(f.css, f.title));
+
+  buildStylePresets();
 
   $('previewLinePrimary').textContent = "I never thought I'd see you\nagain after everything that happened.";
   $('previewLineSecond').textContent = '沒想到經歷了那些事之後\n我還能再次見到你。';
 
+  $('supportLink').href = SUPPORT_URL;
+
   try {
     const manifest = api.runtime.getManifest && api.runtime.getManifest();
-    if (manifest && manifest.version) $('extVersion').textContent = 'Chrome 版 v' + manifest.version;
+    if (manifest && manifest.version) {
+      $('extVersion').textContent = 'Chrome 版 v' + manifest.version;
+      $('aboutVersion').textContent = 'v' + manifest.version;
+    }
   } catch (e) { /* ignore */ }
 }
 
 function bindEvents() {
-  window.addEventListener('hashchange', () => showTab(tabFromHash()));
+  window.addEventListener('hashchange', () => {
+    const route = resolveHashRoute();
+    showTab(route.tab, { openCache: route.openCache });
+  });
 
   $('sidebarOpenNetflix').addEventListener('click', () => {
     api.tabs.create({ url: 'https://www.netflix.com/' }).catch(() => {});
   });
 
-  // Welcome
-  $('welcomeMode').addEventListener('change', (e) => savePrefs({ mode: e.target.value }));
-  $('welcomeLang').addEventListener('change', (e) => savePrefs({ targetLang: e.target.value }));
-  $('welcomeStartNetflix').addEventListener('click', async () => {
+  // Compact welcome tip
+  $('welcomeOpenNetflix').addEventListener('click', async () => {
     await send({ type: 'onboarding-complete' });
+    $('welcomeTip').hidden = true;
     api.tabs.create({ url: 'https://www.netflix.com/' }).catch(() => {});
   });
-  $('welcomeSetupAI').addEventListener('click', async () => {
+  $('welcomeDismissBtn').addEventListener('click', async () => {
     await send({ type: 'onboarding-complete' });
-    window.location.hash = '#general';
+    $('welcomeTip').hidden = true;
   });
 
   // General prefs
@@ -891,7 +1174,12 @@ function bindEvents() {
   $('genTargetLang').addEventListener('change', (e) => savePrefs({ targetLang: e.target.value }));
   $('genAnnotateLevel').addEventListener('change', (e) => savePrefs({ annotateLevel: e.target.value }));
 
-  // AI Engine
+  // Hosted AI actions
+  $('hostedTestBtn').addEventListener('click', onHostedTest);
+  $('hostedRefreshQuotaBtn').addEventListener('click', onHostedRefreshQuota);
+  $('switchToHostedBtn').addEventListener('click', onSwitchToHosted);
+
+  // BYOK drawer
   $('aiProvider').addEventListener('change', () => {
     $('aiApiKey').value = '';
     $('testResult').hidden = true;
@@ -941,7 +1229,10 @@ function bindEvents() {
     refreshVocab();
   });
 
-  // Cache
+  // Cache drawer
+  $('advancedCache').addEventListener('toggle', () => {
+    if ($('advancedCache').open) refreshCache();
+  });
   $('refreshCacheBtn').addEventListener('click', refreshCache);
   $('clearAllCacheBtn').addEventListener('click', async () => {
     if (!window.confirm('確定要清除所有已快取的翻譯與生字標註嗎？')) return;
@@ -960,7 +1251,35 @@ function bindEvents() {
       state.styles = Object.assign({}, MS.DEFAULT_STYLES, changes.config.newValue.styles);
       renderStyleControls();
     }
+    if (changes.hostedUsage) {
+      refreshAboutUsage();
+    }
+    if (changes.hostedAuth && changes.hostedAuth.newValue && changes.hostedAuth.newValue.quota) {
+      state.quota = changes.hostedAuth.newValue.quota;
+      renderQuotaCard();
+    }
   });
+}
+
+async function registerSignalsAndFetchQuota() {
+  try {
+    const signals = MS.collectDeviceSignals && MS.collectDeviceSignals();
+    if (signals) {
+      const reg = await send({ type: 'hosted-register-signals', signals: signals });
+      if (reg && reg.quota) {
+        state.quota = reg.quota;
+        renderQuotaCard();
+        return;
+      }
+    }
+    if (!state.quota) {
+      const q = await send({ type: 'hosted-refresh-quota' });
+      if (q && q.ok && q.quota) {
+        state.quota = q.quota;
+        renderQuotaCard();
+      }
+    }
+  } catch (e) { /* best effort */ }
 }
 
 async function init() {
@@ -977,13 +1296,12 @@ async function init() {
 
   syncPrefControls();
   renderStyleControls();
+  renderAboutUsage();
   await refreshEngine();
 
-  if (!window.location.hash && state.engineData && !state.engineData.onboardingCompleted) {
-    showTab('welcome');
-  } else {
-    showTab(tabFromHash());
-  }
+  const route = resolveHashRoute();
+  showTab(route.tab, { openCache: route.openCache });
+  registerSignalsAndFetchQuota();
 }
 
 init();

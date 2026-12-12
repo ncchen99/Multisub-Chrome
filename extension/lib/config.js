@@ -15,6 +15,14 @@
   const SECRETS_KEY = 'secrets';
 
   const PROVIDER_IDS = Object.freeze(['anthropic', 'openai', 'openrouter', 'gemini', 'custom']);
+  const ENGINE_IDS = Object.freeze(['hosted', 'auto', 'local', 'cloud', 'ollama']);
+  const PROVIDER_NAMES = Object.freeze({
+    anthropic: 'Anthropic Claude',
+    openai: 'OpenAI',
+    openrouter: 'OpenRouter',
+    gemini: 'Google Gemini',
+    custom: '自訂（OpenAI 相容）'
+  });
   // Mirrors CloudProvider.defaultModel (cloud-llm.js holds the full
   // metadata); kept here so config.js has no load-order dependency.
   const DEFAULT_MODELS = Object.freeze({
@@ -302,14 +310,77 @@
   function defaultConfig() {
     return {
       styles: defaultStyles(),
-      // Chrome has no local model: "auto" and "cloud" both mean the cloud
-      // engine; kept for config-shape parity with the macOS app.
-      engine: 'auto',
+      // Default to built-in free hosted AI so fresh installs work with zero setup.
+      engine: 'hosted',
       cloud: defaultCloud(),
       prefs: null,
       onboardingCompleted: false,
       cloudConsent: {}
     };
+  }
+
+  function hasValidByok(config, secrets) {
+    const c = normalizeConfig(config);
+    if (!hasCloudConsent(c, c.cloud)) return false;
+    const provider = c.cloud.provider;
+    if (provider === 'custom') {
+      return !!trimWS(c.cloud.baseURL) && !!trimWS(c.cloud.model);
+    }
+    return !!(secrets && typeof secrets[provider] === 'string' && trimWS(secrets[provider]));
+  }
+
+  /**
+   * Resolves which engine is active for the given config and secrets.
+   * - engine === 'hosted': always uses MultiSub Free Hosted AI.
+   * - engine === 'auto': uses BYOK cloud/custom if configured+consented, else hosted.
+   * - engine === 'cloud' | 'ollama' | 'local': requires BYOK cloud/custom (never silently falls back to hosted).
+   */
+  function resolvedEngine(config, secrets) {
+    const c = normalizeConfig(config);
+    const provider = c.cloud.provider;
+    const providerName = PROVIDER_NAMES[provider] || provider;
+    const model = resolvedModel(c.cloud);
+    const hasKey = !!(secrets && typeof secrets[provider] === 'string' && trimWS(secrets[provider]));
+    const hasConsent = hasCloudConsent(c, c.cloud);
+    const byokReady = hasValidByok(c, secrets);
+
+    const useHosted = c.engine === 'hosted' || (c.engine === 'auto' && !byokReady);
+    if (useHosted) {
+      return {
+        kind: 'hosted',
+        active: 'hosted',
+        configured: c.engine,
+        label: 'MultiSub 免費 AI',
+        ready: true,
+        provider: 'hosted',
+        providerName: 'MultiSub 免費 AI',
+        model: '免費內建 AI',
+        cloudProvider: provider,
+        hasKey: hasKey,
+        hasConsent: hasConsent,
+        localModelId: '',
+        localModelDownloaded: false,
+        localModelLoaded: false
+      };
+    }
+
+    const out = {
+      kind: 'cloud',
+      configured: c.engine,
+      label: byokReady ? [providerName, model].filter(Boolean).join(' · ') : '',
+      ready: byokReady,
+      provider: provider,
+      providerName: providerName,
+      model: model,
+      hasKey: hasKey,
+      hasConsent: hasConsent,
+      localModelId: '',
+      localModelDownloaded: false,
+      localModelLoaded: false
+    };
+    if (byokReady) out.active = 'cloud';
+    if (provider === 'custom' && c.cloud.baseURL) out.baseURL = c.cloud.baseURL;
+    return out;
   }
 
   /**
@@ -351,7 +422,6 @@
     const r = raw && typeof raw === 'object' ? raw : {};
     const out = defaultConfig();
     out.styles = normalizeStyles(r.styles);
-    out.engine = ['auto', 'local', 'cloud'].includes(r.engine) ? r.engine : 'auto';
     out.cloud = normalizeCloud(r.cloud);
     out.prefs = normalizePrefs(r.prefs);
     out.onboardingCompleted = typeof r.onboardingCompleted === 'boolean' ? r.onboardingCompleted : false;
@@ -369,6 +439,14 @@
       if (key != null && consent[key] == null) consent[key] = legacy;
     }
     out.cloudConsent = consent;
+    if (ENGINE_IDS.includes(r.engine)) {
+      out.engine = r.engine;
+    } else if (r.engine == null && Object.keys(consent).length > 0) {
+      // Legacy v1.0 config with recorded BYOK consent and no explicit engine field.
+      out.engine = 'auto';
+    } else {
+      out.engine = 'hosted';
+    }
     // Unknown extra keys (written by a newer build) are kept as they are.
     for (const k of Object.keys(r)) {
       if (!Object.prototype.hasOwnProperty.call(out, k)) out[k] = r[k];
@@ -467,6 +545,7 @@
     CONFIG_KEY: CONFIG_KEY,
     SECRETS_KEY: SECRETS_KEY,
     PROVIDER_IDS: PROVIDER_IDS,
+    ENGINE_IDS: ENGINE_IDS,
     DEFAULT_MODELS: DEFAULT_MODELS,
     SubtitleStyle: SubtitleStyle,
     FONT_OPTIONS: FONT_OPTIONS,
@@ -484,6 +563,8 @@
     normalizePrefs: normalizePrefs,
     defaultConfig: defaultConfig,
     normalizeConfig: normalizeConfig,
+    hasValidByok: hasValidByok,
+    resolvedEngine: resolvedEngine,
     consentKey: consentKey,
     hasCloudConsent: hasCloudConsent,
     recordCloudConsent: recordCloudConsent,

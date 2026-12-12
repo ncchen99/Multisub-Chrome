@@ -14,11 +14,20 @@
         <rect x="14" y="40" width="36" height="12" rx="5" fill="currentColor" class="logo-bar-b"/>
       </svg>
       <h1>MultiSub</h1>
+      <span id="headerPill" class="header-pill">已就緒</span>
     </div>
-    <label class="switch">
-      <input type="checkbox" id="enabled" role="switch" aria-label="啟用 MultiSub">
-      <span class="slider" aria-hidden="true"></span>
-    </label>
+    <div class="header-actions">
+      <button type="button" id="openSettingsGear" class="icon-gear" title="開啟 MultiSub 設定" aria-label="開啟設定">
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="10" cy="10" r="2.8"/>
+          <path d="M16.2 12.2a1.3 1.3 0 0 0 .26 1.43l.05.05a1.55 1.55 0 1 1-2.2 2.2l-.05-.05a1.3 1.3 0 0 0-1.43-.26 1.3 1.3 0 0 0-.78 1.19v.14a1.55 1.55 0 1 1-3.1 0v-.07a1.3 1.3 0 0 0-.85-1.19 1.3 1.3 0 0 0-1.43.26l-.05.05a1.55 1.55 0 1 1-2.2-2.2l.05-.05a1.3 1.3 0 0 0 .26-1.43 1.3 1.3 0 0 0-1.19-.78h-.14a1.55 1.55 0 1 1 0-3.1h.07a1.3 1.3 0 0 0 1.19-.85 1.3 1.3 0 0 0-.26-1.43l-.05-.05a1.55 1.55 0 1 1 2.2-2.2l.05.05a1.3 1.3 0 0 0 1.43.26h.06a1.3 1.3 0 0 0 .78-1.19v-.14a1.55 1.55 0 1 1 3.1 0v.07a1.3 1.3 0 0 0 .78 1.19 1.3 1.3 0 0 0 1.43-.26l.05-.05a1.55 1.55 0 1 1 2.2 2.2l-.05.05a1.3 1.3 0 0 0-.26 1.43v.06a1.3 1.3 0 0 0 1.19.78h.14a1.55 1.55 0 1 1 0 3.1h-.07a1.3 1.3 0 0 0-1.19.78Z"/>
+        </svg>
+      </button>
+      <label class="switch">
+        <input type="checkbox" id="enabled" role="switch" aria-label="啟用 MultiSub">
+        <span class="slider" aria-hidden="true"></span>
+      </label>
+    </div>
   </header>
   <p id="loadingNote" class="loading-note" role="status">載入中…</p>
 
@@ -30,36 +39,47 @@
   <section id="main" class="card">
     <div id="modeSwitch" class="segmented" role="radiogroup" aria-label="字幕模式"></div>
     <p id="modeDesc" class="mode-desc"></p>
+
     <div class="field-row">
-      <label for="targetLang">第二語言</label>
+      <label for="targetLang">字幕語言</label>
       <select id="targetLang"></select>
     </div>
     <div class="field-row" id="levelField" hidden>
-      <label for="annotateLevel">程度</label>
+      <label for="annotateLevel">難字程度</label>
       <select id="annotateLevel"></select>
     </div>
+
+    <div id="quotaChip" class="engine-chip" hidden>
+      <span class="chip-dot" aria-hidden="true"></span>
+      <span id="quotaChipText" class="chip-text"></span>
+    </div>
+
+    <div id="quotaExceededBanner" class="quota-banner" role="status" hidden>
+      <span class="quota-banner-text">今日免費額度已用完，明天重置</span>
+      <button type="button" id="quotaByokBtn" class="link-button small">改用自己的 API Key</button>
+    </div>
+
     <div class="status-line" role="status" aria-live="polite">
       <span id="statusText" class="status-text">—</span>
-      <button type="button" id="statusAction" class="link-button" hidden></button>
+      <button type="button" id="statusAction" class="link-button small" hidden></button>
     </div>
   </section>
 
-  <!-- AI engine (translate / annotate only): status summary or quick link to Options page -->
-  <section id="engineCard" class="card" hidden aria-labelledby="engineTitle">
-    <h2 id="engineTitle" class="card-title">AI 引擎</h2>
-    <div id="engineSummary" class="engine-summary" hidden>
-      <span id="engineSummaryText" class="engine-summary-text"></span>
-      <button type="button" id="engineChange" class="link-button" title="在 MultiSub 設定頁變更 AI 引擎">變更設定</button>
+  <section id="vocabSection" class="vocab">
+    <button type="button" id="organizeVocab" class="action-button" title="把這集的英文生字整理進 MultiSub 生詞本" disabled>整理本集單字</button>
+    <p id="organizeVocabHint" class="hint"></p>
+    <div id="vocabStatus" class="vocab-status" role="status" aria-live="polite" hidden>
+      <span id="vocabSpinner" class="spinner" aria-hidden="true" hidden></span>
+      <div class="vocab-status-body">
+        <p id="vocabStatusText" class="vocab-status-text"></p>
+        <p id="vocabStatusSub" class="vocab-status-sub"></p>
+        <button type="button" id="openVocab" class="link-button small" hidden>打開生詞本</button>
+      </div>
     </div>
-    <div id="engineSetup" class="engine-setup" hidden>
-      <p id="engineSetupText" class="engine-setup-text"></p>
-      <button type="button" id="engineOpenApp" class="primary-button">前往設定頁設定 AI 引擎</button>
-    </div>
-    <p id="engineNotice" class="engine-notice" role="status" aria-live="polite" hidden></p>
   </section>
 
   <details id="displaySettings" class="card details">
-    <summary>顯示設定</summary>
+    <summary>外觀微調</summary>
     <div class="details-body">
       <div class="slider-row">
         <label for="fontScale">字幕大小</label>
@@ -73,38 +93,25 @@
       </div>
       <div class="check-group">
         <label class="check-row"><input type="checkbox" id="mergedMode"> 雙語合併顯示</label>
-        <label class="check-row"><input type="checkbox" id="dragMode"> 拖曳字幕調整位置</label>
+        <label class="check-row"><input type="checkbox" id="dragMode"> 拖曳調整位置</label>
       </div>
       <div class="field-row" id="trackField" hidden>
         <label for="sourceTrack">原文字幕</label>
         <select id="sourceTrack"></select>
       </div>
       <div class="details-links">
-        <button type="button" id="openStyles" class="link-button small">更多字幕樣式…</button>
+        <button type="button" id="openStyles" class="link-button small">更多字幕外觀…</button>
       </div>
       <p id="openStylesHint" class="hint"></p>
     </div>
   </details>
 
-  <section id="vocabSection" class="vocab">
-    <button type="button" id="organizeVocab" class="secondary-button" title="把這集的英文生字整理進 MultiSub 生詞本" disabled>整理本集單字</button>
-    <p id="organizeVocabHint" class="hint"></p>
-    <div id="vocabStatus" class="vocab-status" role="status" aria-live="polite" hidden>
-      <span id="vocabSpinner" class="spinner" aria-hidden="true" hidden></span>
-      <div class="vocab-status-body">
-        <p id="vocabStatusText" class="vocab-status-text"></p>
-        <p id="vocabStatusSub" class="vocab-status-sub"></p>
-        <button type="button" id="openVocab" class="link-button small" hidden>打開生詞本</button>
-      </div>
-    </div>
-  </section>
-
   <footer class="footer">
-    <button type="button" id="openOptions" class="link-button small">設定頁</button>
+    <button type="button" id="openOptions" class="link-button small muted">設定與生詞本</button>
     <span class="footer-sep" aria-hidden="true">·</span>
-    <button type="button" id="openVocabLink" class="link-button small">生詞本</button>
+    <button type="button" id="openAbout" class="link-button small muted">關於與支持</button>
     <span id="openNetflixSep" class="footer-sep" aria-hidden="true" hidden>·</span>
-    <button type="button" id="openNetflix" class="link-button small" hidden>開啟 Netflix</button>
+    <button type="button" id="openNetflix" class="link-button small muted" hidden>開啟 Netflix</button>
   </footer>
 
   <script src="shared.js"></script>

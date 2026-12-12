@@ -93,6 +93,7 @@ function loadBackground(opts) {
   const sandbox = {
     chrome,
     console,
+    crypto: globalThis.crypto,
     fetch: fakeFetch,
     setTimeout: unrefd(setTimeout),
     setInterval: unrefd(setInterval),
@@ -173,8 +174,16 @@ function loadBackground(opts) {
 /** Storage seeded with a working Anthropic engine (key + consent). */
 function readyStorage(extra) {
   return createMemoryStorage(Object.assign({
-    config: { cloud: { provider: 'anthropic', model: '', baseURL: '' }, cloudConsent: { anthropic: 1 }, engine: 'auto' },
+    config: { cloud: { provider: 'anthropic', model: '', baseURL: '' }, cloudConsent: { anthropic: 1 }, engine: 'cloud' },
     secrets: { anthropic: KEY }
+  }, extra || {}));
+}
+
+/** Storage seeded with explicit cloud engine but no key/consent (to test engine-not-ready). */
+function unconfiguredCloudStorage(extra) {
+  return createMemoryStorage(Object.assign({
+    config: { cloud: { provider: 'anthropic', model: '', baseURL: '' }, cloudConsent: {}, engine: 'cloud' },
+    secrets: {}
   }, extra || {}));
 }
 
@@ -190,7 +199,7 @@ const VOCAB_REPLY = JSON.stringify([
 test('background.js boots: every library loaded, listeners registered synchronously', () => {
   const bg = loadBackground();
   assert.equal(bg.sandbox.__multisubBackgroundReady, true);
-  for (const name of ['MS', 'MSLang', 'MSConfig', 'MSLexicon', 'MSPrompts', 'MSCloudLLM', 'MSTranslator', 'MSVocab']) {
+  for (const name of ['MS', 'MSLang', 'MSConfig', 'MSLexicon', 'MSPrompts', 'MSCloudLLM', 'MSHostedLLM', 'MSTranslator', 'MSVocab']) {
     assert.ok(bg.sandbox[name], name + ' loaded');
   }
   assert.equal(bg.chrome.runtime.onMessage.listeners.length, 2, 'boot diagnostics + real router');
@@ -234,8 +243,16 @@ test('ping-native: styles + engine status, never the key', async () => {
   const empty = loadBackground();
   const r2 = await empty.send({ type: 'ping-native' }, POPUP);
   assert.equal(r2.ok, true);
-  assert.equal(r2.engine.active, undefined);
+  assert.equal(r2.engine.active, 'hosted');
+  assert.equal(r2.engineReady, true);
   assert.equal(r2.engine.hasKey, false);
+  assert.equal(r2.hostedUsage.totalLines, 0);
+
+  const cloudUnready = loadBackground({ storage: unconfiguredCloudStorage() });
+  const r3 = await cloudUnready.send({ type: 'ping-native' }, POPUP);
+  assert.equal(r3.ok, true);
+  assert.equal(r3.engine.active, undefined);
+  assert.equal(r3.engineReady, false);
 });
 
 test('set-prefs: newest wins, missing fields keep stored values, settings follow', async () => {
@@ -474,9 +491,13 @@ test('content scripts and other extensions are blocked from every sensitive hand
   const before = JSON.stringify(bg.storage.snapshot());
   const sensitive = [
     { type: 'engine-get' },
+    { type: 'engine-use-hosted' },
     { type: 'engine-test-and-save', provider: 'anthropic', apiKey: 'sk-ant-attacker-key-1234567', consentAccepted: true },
     { type: 'engine-remove-key', provider: 'anthropic' },
     { type: 'engine-list-models', provider: 'anthropic', useSavedKey: true },
+    { type: 'hosted-refresh-quota' },
+    { type: 'hosted-test', targetLang: 'zh-TW' },
+    { type: 'hosted-usage-get' },
     { type: 'styles-save', styles: { textColor: '#000000' } },
     { type: 'cache-list' },
     { type: 'cache-delete', clearAll: true },
@@ -527,8 +548,10 @@ test('open-options focuses an existing options tab or opens one at the hash', as
   const bg = loadBackground();
   assert.deepEqual(await bg.send({ type: 'open-options', hash: '#vocab' }, POPUP), { ok: true });
   assert.deepEqual(bg.created, [{ url: BASE + 'options.html#vocab' }]);
+  await bg.send({ type: 'open-options', hash: '#about' }, POPUP);
+  assert.equal(bg.created[1].url, BASE + 'options.html#about');
   await bg.send({ type: 'open-options', hash: 'not-a-page' }, POPUP);
-  assert.equal(bg.created[1].url, BASE + 'options.html#general');
+  assert.equal(bg.created[2].url, BASE + 'options.html#general');
 
   const withTab = loadBackground({ tabs: [{ id: 42, windowId: 3, url: BASE + 'options.html#cache' }] });
   await withTab.send({ type: 'open-options', hash: 'styles' }, POPUP);
@@ -619,7 +642,7 @@ test('organize-vocab -> vocab-status running -> done; words saved; listed for th
 });
 
 test('organize-vocab without an engine fails fast with engine-not-ready; retry works once configured', async () => {
-  const storage = createMemoryStorage();
+  const storage = unconfiguredCloudStorage();
   const bg = loadBackground({ storage, api: () => anthropicReply(VOCAB_REPLY) });
   const res = await bg.send({ type: 'organize-vocab', payload: vocabPayload({ movieId: 'abc_1' }) }, CONTENT);
   assert.equal(res.ok, true);
@@ -632,7 +655,7 @@ test('organize-vocab without an engine fails fast with engine-not-ready; retry w
   assert.equal(rows[0].canRetry, true);
   assert.equal(rows[0].seriesTitle, 'Test Show');
 
-  await storage.set({ config: { cloud: { provider: 'anthropic' }, cloudConsent: { anthropic: 1 } }, secrets: { anthropic: KEY } });
+  await storage.set({ config: { engine: 'cloud', cloud: { provider: 'anthropic' }, cloudConsent: { anthropic: 1 } }, secrets: { anthropic: KEY } });
   const retry = await bg.send({ type: 'vocab-retry', movieId: 'abc_1' }, PAGE);
   assert.equal(retry.ok, true);
   const done = await pollStatus(bg, 'abc_1', ['done']);
@@ -734,13 +757,87 @@ test('annotate job over a port and engine-not-ready error over a port', async ()
   assert.deepEqual(items, [[{ term: 'reluctant', gloss: '不情願' }], [{ term: 'meticulous', gloss: '一絲不苟' }]]);
   assert.equal(bg.storage.data.get('ms:an:5:zh-TW:en').level, 'B1');
 
-  const none = loadBackground();
+  const none = loadBackground({ storage: unconfiguredCloudStorage() });
   const p2 = none.connect('multisub');
   p2.post({ type: 'job', kind: 'translate', movieId: '6', targetLang: 'zh-TW', lines: ['Hi.'] });
   const err = await p2.waitFor((m) => m.type === 'error');
   assert.equal(err.code, 'engine-not-ready');
   assert.equal(none.fetchCalls.length, 0);
   assert.equal(none.storage.data.has('ms:6:zh-TW:unknown'), false);
+});
+
+// ---------------------------------------------------------------------------
+// Built-in Free Hosted AI handlers & port flow
+// ---------------------------------------------------------------------------
+test('hosted handlers: register-signals, refresh-quota, hosted-test, usage-get, engine-use-hosted, quota-exceeded', async () => {
+  const quota = { limit: 6, used: 1, remaining: 5, episodesLeft: 5, moviesLeft: 2, resetAt: '2026-12-13T00:00:00Z' };
+  const exhausted = { limit: 6, used: 6, remaining: 0, episodesLeft: 0, moviesLeft: 0, resetAt: '2026-12-13T00:00:00Z' };
+  let failQuota = false;
+
+  const bg = loadBackground({
+    api: (url, init, body) => {
+      if (url.endsWith('/v1/register')) return fakeResponse(200, { ok: true, token: 'tok_bg', quota });
+      if (url.endsWith('/v1/quota')) return fakeResponse(200, { ok: true, quota });
+      if (url.endsWith('/v1/test')) return fakeResponse(200, { ok: true, latencyMs: 30, sample: '你好世界', model: 'hosted-fast', quota });
+      if (url.endsWith('/v1/translate')) {
+        if (failQuota) return fakeResponse(429, { ok: false, error: 'quota-exceeded', detail: 'Daily limit', quota: exhausted });
+        return fakeResponse(200, {
+          ok: true,
+          translations: body.lines.map((l) => '譯:' + l),
+          model: 'hosted-fast',
+          cached: false,
+          usage: { inputTokens: 80, outputTokens: 40, estimatedCostUsd: 0.0002 },
+          quota
+        });
+      }
+      return fakeResponse(404, { ok: false, error: 'bad-request' });
+    }
+  });
+
+  // Register device signals from content script
+  const reg = await bg.send({
+    type: 'hosted-register-signals',
+    signals: { hasWindowSignals: true, screenWidth: 1440, screenHeight: 900, timezone: 'Asia/Taipei' }
+  }, CONTENT);
+  assert.equal(reg.ok, true);
+  assert.equal(reg.upgraded, true);
+  assert.equal(reg.quota.remaining, 5);
+
+  // Refresh quota & test hosted engine from options page
+  const qRes = await bg.send({ type: 'hosted-refresh-quota' }, PAGE);
+  assert.equal(qRes.ok, true);
+  assert.equal(qRes.quota.remaining, 5);
+
+  const tRes = await bg.send({ type: 'hosted-test', targetLang: 'zh-TW' }, PAGE);
+  assert.equal(tRes.ok, true);
+  assert.equal(tRes.sample, '你好世界');
+
+  // Translate job over port using default hosted engine
+  const port = bg.connect('multisub');
+  port.post({ type: 'job', kind: 'translate', movieId: '81234567', totalCues: 300, targetLang: 'zh-TW', sourceLang: 'en', lines: ['Hello', 'World'] });
+  const done = await port.waitFor((m) => m.type === 'done' || m.type === 'error');
+  assert.equal(done.type, 'done');
+  assert.deepEqual(port.received.filter((m) => m.type === 'progress').flatMap((m) => m.items), ['譯:Hello', '譯:World']);
+
+  const usageRes = await bg.send({ type: 'hosted-usage-get' }, PAGE);
+  assert.equal(usageRes.ok, true);
+  assert.equal(usageRes.usage.totalLines, 2);
+  assert.equal(usageRes.usage.totalEpisodes, 1);
+
+  // Quota exceeded stops job fatally
+  failQuota = true;
+  const pQuota = bg.connect('multisub');
+  pQuota.post({ type: 'job', kind: 'translate', movieId: '99999999', targetLang: 'zh-TW', sourceLang: 'en', lines: ['Hi'] });
+  const err = await pQuota.waitFor((m) => m.type === 'error');
+  assert.equal(err.code, 'quota-exceeded');
+
+  // Switch from cloud back to hosted via engine-use-hosted
+  const bgCloud = loadBackground({ storage: readyStorage() });
+  assert.equal((await bgCloud.send({ type: 'engine-get' }, PAGE)).engine.active, 'cloud');
+  const switched = await bgCloud.send({ type: 'engine-use-hosted' }, PAGE);
+  assert.equal(switched.ok, true);
+  assert.equal(switched.engine.active, 'hosted');
+  assert.equal(bgCloud.storage.data.get('config').engine, 'hosted');
 });
 
 test('ports with another name are ignored', () => {

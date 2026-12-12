@@ -23,93 +23,48 @@
       </div>
 
       <nav class="sidebar-nav" role="tablist" aria-orientation="vertical">
-        <a href="#welcome" class="nav-item" data-tab="welcome" role="tab">
-          <span class="nav-icon" aria-hidden="true">✦</span>
-          <span>快速開始</span>
-        </a>
         <a href="#general" class="nav-item" data-tab="general" role="tab">
           <span class="nav-icon" aria-hidden="true">⚙</span>
-          <span>一般設定與 AI 引擎</span>
+          <span>一般設定</span>
           <span id="navEngineDot" class="nav-dot" hidden></span>
         </a>
         <a href="#styles" class="nav-item" data-tab="styles" role="tab">
           <span class="nav-icon" aria-hidden="true">Aa</span>
-          <span>字幕樣式</span>
+          <span>字幕外觀</span>
         </a>
         <a href="#vocab" class="nav-item" data-tab="vocab" role="tab">
           <span class="nav-icon" aria-hidden="true">📖</span>
           <span>生詞本</span>
           <span id="navVocabBadge" class="nav-badge" hidden></span>
         </a>
-        <a href="#cache" class="nav-item" data-tab="cache" role="tab">
-          <span class="nav-icon" aria-hidden="true">🗄</span>
-          <span>快取管理</span>
-        </a>
       </nav>
 
       <div class="sidebar-footer">
-        <button type="button" id="sidebarOpenNetflix" class="btn btn-outline btn-block">開啟 Netflix ↗</button>
-        <p class="sidebar-credit">
-          基於 <a href="https://github.com/snch1211/multisub" target="_blank" rel="noopener noreferrer">snch1211/multisub</a> 移植
-        </p>
+        <a href="#about" class="nav-item nav-item-subtle" data-tab="about" role="tab">
+          <span class="nav-icon" aria-hidden="true">♡</span>
+          <span>關於與支持</span>
+        </a>
+        <button type="button" id="sidebarOpenNetflix" class="btn btn-outline btn-block sidebar-netflix-btn">開啟 Netflix ↗</button>
       </div>
     </aside>
 
     <main class="content">
-      <!-- ==================== #welcome ==================== -->
-      <section id="panel-welcome" class="panel" data-panel="welcome" hidden>
-        <div class="welcome-hero">
-          <svg class="hero-logo" viewBox="0 0 64 64" aria-hidden="true">
-            <rect x="6" y="24" width="52" height="14" rx="5" fill="currentColor" class="logo-bar-a"/>
-            <rect x="14" y="40" width="36" height="12" rx="5" fill="currentColor" class="logo-bar-b"/>
-          </svg>
-          <h1>歡迎使用 MultiSub for Chrome</h1>
-          <p class="lead">在 Chrome 看 Netflix 時，同時顯示雙語字幕、用 AI 翻譯，或在英文難字旁即時標註中文意思與整理生詞本。</p>
-        </div>
-
-        <div class="mode-cards">
-          <div class="mode-card">
-            <div class="mode-card-badge">免設定</div>
-            <h3>Netflix 雙語字幕</h3>
-            <p>原文字幕加上 Netflix 官方第二語言字幕，安裝完打開影片就能直接用。</p>
-          </div>
-          <div class="mode-card">
-            <div class="mode-card-badge accent">需 AI 引擎</div>
-            <h3>AI 翻譯雙語字幕</h3>
-            <p>用自己的 API Key 或本機 Ollama / LM Studio 翻譯，參考官方術語統一人名。</p>
-          </div>
-          <div class="mode-card">
-            <div class="mode-card-badge accent">需 AI 引擎</div>
-            <h3>生字標註與生詞本</h3>
-            <p>依 CEFR 程度（A2–C1）只標註難字，還能一鍵把整集英文單字整理進生詞本並播放發音。</p>
-          </div>
-        </div>
-
-        <div class="card">
-          <h2>先選你的預設偏好</h2>
-          <div class="form-grid">
-            <div class="form-row">
-              <label for="welcomeMode">預設字幕模式</label>
-              <select id="welcomeMode"></select>
-            </div>
-            <div class="form-row">
-              <label for="welcomeLang">第二語言</label>
-              <select id="welcomeLang"></select>
-            </div>
-          </div>
-          <div class="welcome-actions">
-            <button type="button" id="welcomeStartNetflix" class="btn btn-primary">前往 Netflix 開始使用</button>
-            <button type="button" id="welcomeSetupAI" class="btn btn-secondary">先設定 AI 引擎 →</button>
-          </div>
-        </div>
-      </section>
-
       <!-- ==================== #general ==================== -->
       <section id="panel-general" class="panel" data-panel="general" hidden>
+        <div id="welcomeTip" class="welcome-tip" role="status" hidden>
+          <div class="welcome-tip-body">
+            <strong>安裝完成即可使用</strong> — 打開 Netflix 影片就會自動顯示免費雙語字幕，免填任何金鑰。
+          </div>
+          <div class="welcome-tip-actions">
+            <button type="button" id="welcomeOpenNetflix" class="btn btn-primary btn-sm">開啟 Netflix</button>
+            <button type="button" id="welcomeDismissBtn" class="tip-close" aria-label="關閉提示">×</button>
+          </div>
+        </div>
+
         <header class="panel-header">
           <div>
-            <h1>一般設定與 AI 引擎</h1>
-            <p class="panel-subtitle">設定預設字幕模式、語言，以及用於 AI 翻譯、生字標註和生詞本的 AI 服務。</p>
+            <h1>一般設定</h1>
+            <p class="panel-subtitle">選擇字幕偏好與 AI 引擎。免費內建 AI 已開箱即用。</p>
           </div>
           <div id="engineStatusPill" class="status-pill">
             <span class="status-dot"></span>
@@ -117,95 +72,151 @@
           </div>
         </header>
 
+        <!-- Card 1: Subtitle Preferences -->
         <div class="card">
-          <h2>字幕預設值</h2>
+          <h2>字幕偏好</h2>
           <div class="form-grid">
             <div class="form-row">
-              <label for="genMode">字幕模式</label>
+              <label for="genMode">預設字幕模式</label>
               <select id="genMode"></select>
             </div>
             <div class="form-row">
-              <label for="genTargetLang">第二語言</label>
+              <label for="genTargetLang">字幕語言</label>
               <select id="genTargetLang"></select>
             </div>
             <div class="form-row">
-              <label for="genAnnotateLevel">生字標註程度（CEFR）</label>
+              <label for="genAnnotateLevel">預設難字程度（CEFR）</label>
               <select id="genAnnotateLevel"></select>
             </div>
           </div>
         </div>
 
-        <div class="card">
-          <div class="card-head">
-            <div>
-              <h2>AI 引擎（自備 API Key / 本機端點）</h2>
-              <p class="card-desc">API Key 只存在本機 Chrome 擴充功能儲存區，直接連往你選的服務，Netflix 網頁與開發者都無法讀取。</p>
+        <!-- Card 2: AI Engine (Default: Free Built-in AI) -->
+        <div class="card engine-card">
+          <div class="hosted-hero" id="hostedHeroCard">
+            <div class="hosted-hero-top">
+              <div>
+                <div class="hosted-title-row">
+                  <h2>MultiSub 免費內建 AI</h2>
+                  <span id="hostedActiveBadge" class="hero-badge ok">預設運作中</span>
+                </div>
+                <p class="card-desc hosted-desc">開箱即用，免註冊帳號、免申請 API Key，由 MultiSub 雲端伺服器提供 AI 翻譯、生字標註與生詞本整理。</p>
+              </div>
+              <button type="button" id="switchToHostedBtn" class="btn btn-primary btn-sm" hidden>切回免費內建 AI</button>
             </div>
+
+            <div class="quota-box">
+              <div class="quota-head">
+                <span id="quotaSummaryText" class="quota-summary">今日免費額度：載入中…</span>
+                <span id="quotaResetHint" class="quota-reset"></span>
+              </div>
+              <div class="quota-bar" role="progressbar" aria-label="今日免費 AI 剩餘額度" aria-valuemin="0" aria-valuemax="6" aria-valuenow="6" id="quotaProgressBar">
+                <div id="quotaBarFill" class="quota-bar-fill"></div>
+              </div>
+              <p class="quota-sub">每集影集消耗 1 點、電影（>900 句）消耗 2 點；同一部片當日重複觀看不再扣點；每日 UTC 00:00 自動重置。</p>
+            </div>
+
+            <div class="hosted-actions">
+              <button type="button" id="hostedTestBtn" class="btn btn-outline btn-sm">測試連線</button>
+              <button type="button" id="hostedRefreshQuotaBtn" class="btn btn-ghost btn-sm">重新整理額度</button>
+            </div>
+            <div id="hostedTestResult" class="result-box" role="status" aria-live="polite" hidden></div>
           </div>
 
-          <div class="form-stack">
-            <div class="form-field">
-              <label for="aiProvider">AI 服務提供者</label>
-              <select id="aiProvider"></select>
-            </div>
+          <details id="advancedByok" class="advanced-drawer">
+            <summary>進階：改用自己的 API Key 或本機模型 (BYOK / Ollama)</summary>
+            <div class="drawer-body">
+              <p class="card-desc">如果你超過每日免費額度，或想使用特定模型／本機 Ollama，可以在此填入自己的金鑰。API Key 只存在本機 Chrome 儲存區，不會傳給 MultiSub 伺服器。</p>
 
-            <div class="form-field" id="customUrlRow" hidden>
-              <label for="aiBaseUrl">API Base URL（OpenAI 相容）</label>
-              <input type="url" id="aiBaseUrl" placeholder="例如 http://localhost:11434/v1 或 http://localhost:1234/v1" autocomplete="off" spellcheck="false">
-              <p class="field-hint">支援本機 Ollama（<code>http://localhost:11434/v1</code>）、LM Studio（<code>http://localhost:1234/v1</code>）或任何 OpenAI 相容端點。</p>
-              <p id="baseUrlError" class="field-error" hidden></p>
-            </div>
+              <div class="form-stack">
+                <div class="form-field">
+                  <label for="aiProvider">AI 服務提供者</label>
+                  <select id="aiProvider"></select>
+                </div>
 
-            <div class="form-field">
-              <div class="label-row">
-                <label for="aiApiKey">API Key</label>
-                <a id="aiKeyLink" class="inline-link" href="#" target="_blank" rel="noopener noreferrer" hidden>取得 API Key ↗</a>
+                <div class="form-field" id="customUrlRow" hidden>
+                  <label for="aiBaseUrl">API Base URL（OpenAI 相容）</label>
+                  <input type="url" id="aiBaseUrl" placeholder="例如 http://localhost:11434/v1 或 http://localhost:1234/v1" autocomplete="off" spellcheck="false">
+                  <p class="field-hint">支援本機 Ollama（<code>http://localhost:11434/v1</code>）、LM Studio（<code>http://localhost:1234/v1</code>）或任何 OpenAI 相容端點。</p>
+                  <p id="baseUrlError" class="field-error" hidden></p>
+                </div>
+
+                <div class="form-field">
+                  <div class="label-row">
+                    <label for="aiApiKey">API Key</label>
+                    <a id="aiKeyLink" class="inline-link" href="#" target="_blank" rel="noopener noreferrer" hidden>取得 API Key ↗</a>
+                  </div>
+                  <div class="input-group">
+                    <input type="password" id="aiApiKey" autocomplete="off" spellcheck="false">
+                    <button type="button" id="toggleKeyVisibility" class="btn btn-outline btn-sm">顯示</button>
+                  </div>
+                  <p id="savedKeyHint" class="field-hint" hidden></p>
+                </div>
+
+                <div class="form-field">
+                  <div class="label-row">
+                    <label for="aiModelSelect">模型</label>
+                    <button type="button" id="loadModelsBtn" class="link-btn">從服務載入模型清單</button>
+                  </div>
+                  <div class="model-controls">
+                    <select id="aiModelSelect"></select>
+                    <input type="text" id="aiModelCustom" placeholder="輸入模型 ID（例如 qwen2.5:14b）" autocomplete="off" spellcheck="false" hidden>
+                  </div>
+                  <p id="modelsStatus" class="field-hint" hidden></p>
+                </div>
+
+                <div class="consent-box">
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="aiConsentCheck">
+                    <span id="aiConsentText"></span>
+                  </label>
+                  <p class="field-hint">測試連線僅送出一句固定的英文測試句，不含任何字幕；測試成功後才會儲存並啟用此引擎。</p>
+                </div>
+
+                <div class="action-bar">
+                  <button type="button" id="testAndSaveBtn" class="btn btn-primary">測試並儲存</button>
+                  <button type="button" id="removeKeyBtn" class="btn btn-danger-ghost" hidden>移除已儲存的 API Key</button>
+                </div>
+
+                <div id="testResult" class="result-box" role="status" aria-live="polite" hidden></div>
               </div>
-              <div class="input-group">
-                <input type="password" id="aiApiKey" autocomplete="off" spellcheck="false">
-                <button type="button" id="toggleKeyVisibility" class="btn btn-outline btn-sm">顯示</button>
-              </div>
-              <p id="savedKeyHint" class="field-hint" hidden></p>
             </div>
-
-            <div class="form-field">
-              <div class="label-row">
-                <label for="aiModelSelect">模型</label>
-                <button type="button" id="loadModelsBtn" class="link-btn">從服務載入模型清單</button>
-              </div>
-              <div class="model-controls">
-                <select id="aiModelSelect"></select>
-                <input type="text" id="aiModelCustom" placeholder="輸入模型 ID（例如 qwen2.5:14b）" autocomplete="off" spellcheck="false" hidden>
-              </div>
-              <p id="modelsStatus" class="field-hint" hidden></p>
-            </div>
-
-            <div class="consent-box">
-              <label class="checkbox-label">
-                <input type="checkbox" id="aiConsentCheck">
-                <span id="aiConsentText"></span>
-              </label>
-              <p class="field-hint">測試連線僅送出一句固定的英文測試句，不含任何字幕；測試成功後才會儲存設定與 API Key。</p>
-            </div>
-
-            <div class="action-bar">
-              <button type="button" id="testAndSaveBtn" class="btn btn-primary">測試並儲存</button>
-              <button type="button" id="removeKeyBtn" class="btn btn-danger-ghost" hidden>移除已儲存的 API Key</button>
-            </div>
-
-            <div id="testResult" class="result-box" role="status" aria-live="polite" hidden></div>
-          </div>
+          </details>
         </div>
+
+        <!-- Card 3: Collapsed Cache & Data Management -->
+        <details id="advancedCache" class="card details-card">
+          <summary>
+            <span>進階：字幕快取與資料管理</span>
+            <span id="cacheSummaryPill" class="summary-meta">0 筆快取</span>
+          </summary>
+          <div class="drawer-body">
+            <div class="cache-toolbar">
+              <span id="cacheSummary" class="cache-summary">0 筆快取</span>
+              <div class="cache-header-actions">
+                <button type="button" id="refreshCacheBtn" class="btn btn-outline btn-sm">重新整理</button>
+                <button type="button" id="clearAllCacheBtn" class="btn btn-danger-ghost btn-sm" disabled>清除字幕快取</button>
+              </div>
+            </div>
+
+            <div id="cacheEmptyState" class="empty-state compact" hidden>
+              <h3>目前沒有翻譯快取</h3>
+              <p>使用 AI 翻譯或生字標註觀看 Netflix 後，處理過的集數會暫存在本機，重看時不重複消耗額度。</p>
+            </div>
+
+            <div id="cacheGroups" class="cache-groups"></div>
+          </div>
+        </details>
       </section>
 
       <!-- ==================== #styles ==================== -->
       <section id="panel-styles" class="panel" data-panel="styles" hidden>
         <header class="panel-header">
           <div>
-            <h1>字幕樣式</h1>
-            <p class="panel-subtitle">調整字色、字體、描邊與背景，變更會立即同步到開啟中的 Netflix 分頁。</p>
+            <h1>字幕外觀</h1>
+            <p class="panel-subtitle">一鍵套用風格預設，變更會立即同步到開啟中的 Netflix 分頁。</p>
           </div>
-          <button type="button" id="resetStylesBtn" class="btn btn-outline">還原預設</button>
+          <button type="button" id="resetStylesBtn" class="btn btn-outline btn-sm">還原預設</button>
         </header>
 
         <div class="style-preview-stage" aria-label="字幕即時預覽">
@@ -217,69 +228,75 @@
         </div>
 
         <div class="card">
-          <h2>文字</h2>
-          <div class="form-grid">
-            <div class="form-row">
-              <label for="styleTextColor">字色</label>
-              <div class="color-picker-wrap">
-                <input type="color" id="styleTextColor">
-                <span id="styleTextColorHex" class="mono-val"></span>
-              </div>
-            </div>
-            <div class="form-row">
-              <label for="styleFontFamily">字體</label>
-              <select id="styleFontFamily"></select>
-            </div>
-            <div class="form-row">
-              <label for="styleLineHeight">行高</label>
-              <div class="range-wrap">
-                <input type="range" id="styleLineHeight" min="1.0" max="2.0" step="0.05">
-                <span id="styleLineHeightVal" class="mono-val">1.35</span>
-              </div>
-            </div>
-            <div class="form-row">
-              <label for="styleBold">粗體</label>
-              <label class="toggle-switch">
-                <input type="checkbox" id="styleBold">
-                <span class="toggle-slider"></span>
-              </label>
-            </div>
-          </div>
+          <h2>風格預設</h2>
+          <div id="stylePresets" class="preset-grid" role="group" aria-label="字幕外觀預設"></div>
         </div>
 
-        <div class="card">
-          <h2>背景與描邊</h2>
-          <div class="form-grid">
-            <div class="form-row">
-              <label for="styleBgColor">背景色</label>
-              <div class="color-picker-wrap">
-                <input type="color" id="styleBgColor">
-                <span id="styleBgColorHex" class="mono-val"></span>
+        <details id="advancedStyles" class="card details-card">
+          <summary>自訂字體、大小、顏色與位置細節</summary>
+          <div class="drawer-body">
+            <div class="style-section-label">文字</div>
+            <div class="form-grid">
+              <div class="form-row">
+                <label for="styleTextColor">字色</label>
+                <div class="color-picker-wrap">
+                  <input type="color" id="styleTextColor">
+                  <span id="styleTextColorHex" class="mono-val"></span>
+                </div>
+              </div>
+              <div class="form-row">
+                <label for="styleFontFamily">字體</label>
+                <select id="styleFontFamily"></select>
+              </div>
+              <div class="form-row">
+                <label for="styleLineHeight">行高</label>
+                <div class="range-wrap">
+                  <input type="range" id="styleLineHeight" min="1.0" max="2.0" step="0.05">
+                  <span id="styleLineHeightVal" class="mono-val">1.35</span>
+                </div>
+              </div>
+              <div class="form-row">
+                <label for="styleBold">粗體</label>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="styleBold">
+                  <span class="toggle-slider"></span>
+                </label>
               </div>
             </div>
-            <div class="form-row">
-              <label for="styleBgOpacity">背景不透明度</label>
-              <div class="range-wrap">
-                <input type="range" id="styleBgOpacity" min="0" max="1" step="0.05">
-                <span id="styleBgOpacityVal" class="mono-val">50%</span>
+
+            <div class="style-section-label spaced">背景與描邊</div>
+            <div class="form-grid">
+              <div class="form-row">
+                <label for="styleBgColor">背景色</label>
+                <div class="color-picker-wrap">
+                  <input type="color" id="styleBgColor">
+                  <span id="styleBgColorHex" class="mono-val"></span>
+                </div>
               </div>
-            </div>
-            <div class="form-row">
-              <label for="styleOutlineEnabled">啟用描邊</label>
-              <label class="toggle-switch">
-                <input type="checkbox" id="styleOutlineEnabled">
-                <span class="toggle-slider"></span>
-              </label>
-            </div>
-            <div class="form-row">
-              <label for="styleOutlineColor">描邊顏色</label>
-              <div class="color-picker-wrap">
-                <input type="color" id="styleOutlineColor">
-                <span id="styleOutlineColorHex" class="mono-val"></span>
+              <div class="form-row">
+                <label for="styleBgOpacity">背景不透明度</label>
+                <div class="range-wrap">
+                  <input type="range" id="styleBgOpacity" min="0" max="1" step="0.05">
+                  <span id="styleBgOpacityVal" class="mono-val">50%</span>
+                </div>
+              </div>
+              <div class="form-row">
+                <label for="styleOutlineEnabled">啟用描邊</label>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="styleOutlineEnabled">
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+              <div class="form-row">
+                <label for="styleOutlineColor">描邊顏色</label>
+                <div class="color-picker-wrap">
+                  <input type="color" id="styleOutlineColor">
+                  <span id="styleOutlineColorHex" class="mono-val"></span>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        </details>
       </section>
 
       <!-- ==================== #vocab ==================== -->
@@ -324,7 +341,7 @@
                   <p id="vocabEpisodeMeta" class="panel-subtitle"></p>
                 </div>
                 <div class="vocab-detail-actions">
-                  <button type="button" id="exportVocabCsvBtn" class="btn btn-outline btn-sm">匯出 CSV</button>
+                  <button type="button" id="exportVocabCsvBtn" class="btn btn-outline btn-sm">匯出 CSV / Anki</button>
                   <button type="button" id="exportVocabMdBtn" class="btn btn-outline btn-sm">匯出 Markdown</button>
                   <button type="button" id="deleteVocabEpisodeBtn" class="btn btn-danger-ghost btn-sm">刪除這集</button>
                 </div>
@@ -337,27 +354,71 @@
         </div>
       </section>
 
-      <!-- ==================== #cache ==================== -->
-      <section id="panel-cache" class="panel" data-panel="cache" hidden>
+      <!-- ==================== #about ==================== -->
+      <section id="panel-about" class="panel" data-panel="about" hidden>
         <header class="panel-header">
           <div>
-            <h1>快取管理</h1>
-            <p class="panel-subtitle">翻譯與生字標註結果會暫存在本機，重看同一集不需要重複呼叫 AI。</p>
-          </div>
-          <div class="cache-header-actions">
-            <span id="cacheSummary" class="cache-summary"></span>
-            <button type="button" id="refreshCacheBtn" class="btn btn-outline btn-sm">重新整理</button>
-            <button type="button" id="clearAllCacheBtn" class="btn btn-danger-ghost btn-sm" disabled>清除全部快取</button>
+            <h1>關於與支持</h1>
+            <p class="panel-subtitle">透明公開你的免費 AI 使用量，以及專案資訊與致謝。</p>
           </div>
         </header>
 
-        <div id="cacheEmptyState" class="empty-state" hidden>
-          <div class="empty-icon">🗄</div>
-          <h3>目前沒有翻譯快取</h3>
-          <p>使用 AI 翻譯或生字標註觀看 Netflix 後，處理過的集數就會列在這裡。</p>
+        <!-- Hero Transparency Card -->
+        <div class="card usage-hero-card">
+          <h2>你的免費 AI 使用統計</h2>
+          <p class="usage-intro">為了讓大家零門檻使用，MultiSub 內建的免費 AI 服務由作者自費支應 API 費用。</p>
+
+          <div class="stat-grid">
+            <div class="stat-tile">
+              <div class="stat-label">已處理字幕</div>
+              <div id="usageTotalLines" class="stat-value">0 句</div>
+            </div>
+            <div class="stat-tile">
+              <div class="stat-label">已觀看影片</div>
+              <div id="usageTotalEpisodes" class="stat-value">0 部</div>
+            </div>
+            <div class="stat-tile">
+              <div class="stat-label">累計估計 AI 費用</div>
+              <div id="usageTotalCost" class="stat-value stat-cost">US$0.0000（NT$0）</div>
+            </div>
+          </div>
+
+          <p id="usageSummarySentence" class="usage-sentence"></p>
         </div>
 
-        <div id="cacheGroups" class="cache-groups"></div>
+        <!-- Support Card -->
+        <div class="card support-card">
+          <h2>自由支持 MultiSub</h2>
+          <p class="support-copy">如果 MultiSub 幫助你在看劇時學到更多單字，歡迎依心意自由贊助，協助分擔免費 AI 的伺服器與 API 成本，讓這個小工具能長久免費運作。</p>
+          <a id="supportLink" class="btn btn-coffee" href="#" target="_blank" rel="noopener noreferrer">請作者喝杯咖啡 ☕ (Buy Me a Coffee)</a>
+        </div>
+
+        <!-- About & Credits Card -->
+        <div class="card about-card">
+          <h2>關於 MultiSub for Chrome</h2>
+          <dl class="about-list">
+            <div class="about-row">
+              <dt>版本</dt>
+              <dd id="aboutVersion">v1.1.0</dd>
+            </div>
+            <div class="about-row">
+              <dt>授權條款</dt>
+              <dd>MIT License（開源免費）</dd>
+            </div>
+            <div class="about-row">
+              <dt>原始碼與回報</dt>
+              <dd><a href="https://github.com/ncchen99/Multisub-Chrome" target="_blank" rel="noopener noreferrer" class="inline-link">github.com/ncchen99/Multisub-Chrome ↗</a></dd>
+            </div>
+            <div class="about-row">
+              <dt>隱私權政策</dt>
+              <dd><a href="https://github.com/ncchen99/Multisub-Chrome/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer" class="inline-link">檢視隱私權政策 ↗</a></dd>
+            </div>
+            <div class="about-row">
+              <dt>致謝</dt>
+              <dd>移植自原版 Safari / macOS MultiSub（作者 <a href="https://github.com/snch1211/multisub" target="_blank" rel="noopener noreferrer" class="inline-link">snch1211</a>），致上誠摯感謝。</dd>
+            </div>
+          </dl>
+        </div>
       </section>
     </main>
   </div>

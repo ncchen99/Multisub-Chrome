@@ -24,18 +24,60 @@ function fakeClient(...outputs) {
 }
 const refusal = () => new LLM.CloudLLMError('refused', LLM.refusalMessage);
 
-function consentedConfig(provider, baseURL, model) {
+function cloudConfig(provider, baseURL, model) {
   const c = Config.defaultConfig();
+  c.engine = 'cloud';
   c.cloud = { provider: provider || 'anthropic', model: model || '', baseURL: baseURL || '' };
+  return c;
+}
+
+function consentedConfig(provider, baseURL, model) {
+  const c = cloudConfig(provider, baseURL, model);
   Config.recordCloudConsent(c, c.cloud.provider, c.cloud.baseURL, 1);
   return c;
+}
+
+function fakeHostedClient(overrides) {
+  const calls = [];
+  return Object.assign({
+    calls,
+    async testEngine(targetLang) {
+      calls.push({ method: 'testEngine', targetLang });
+      return { ok: true, latencyMs: 15, sample: '測試譯文', model: 'hosted-fast', quota: { limit: 6, used: 0, remaining: 6 } };
+    },
+    async translateLines(args) {
+      calls.push({ method: 'translateLines', args });
+      return { translations: args.lines.map((l) => '譯:' + l), model: 'hosted-fast', cached: false, usage: null, quota: null };
+    },
+    async extractGlossary(args) {
+      calls.push({ method: 'extractGlossary', args });
+      return { glossary: { Hopper: '霍普' }, model: 'hosted-fast', cached: false, usage: null, quota: null };
+    },
+    async annotateLines(args) {
+      calls.push({ method: 'annotateLines', args });
+      return { annotations: args.lines.map(() => []), model: 'hosted-fast', cached: false, usage: null, quota: null };
+    },
+    async extractVocabSegment(args) {
+      calls.push({ method: 'extractVocabSegment', args });
+      return { entries: [], model: 'hosted-fast', cached: false, usage: null, quota: null };
+    }
+  }, overrides || {});
 }
 
 // ---------------------------------------------------------------------------
 // Engine resolution & consent gating
 // ---------------------------------------------------------------------------
-test('resolveEngine: no consent -> engine-not-ready even with a key', () => {
-  const c = Config.defaultConfig();
+test('resolveEngine: default config resolves to built-in free hosted AI', () => {
+  const hosted = fakeHostedClient();
+  const eng = T.resolveEngine(Config.defaultConfig(), {}, { hostedClient: hosted });
+  assert.equal(eng.kind, 'hosted');
+  assert.equal(eng.isHosted, true);
+  assert.equal(eng.ready, true);
+  assert.equal(eng.hosted, hosted);
+});
+
+test('resolveEngine: explicit cloud engine without consent -> engine-not-ready even with a key', () => {
+  const c = cloudConfig('anthropic');
   assert.throws(() => T.resolveEngine(c, { anthropic: KEY }), (e) => e.code === 'engine-not-ready' && /AI 引擎/.test(e.message));
 });
 
@@ -64,10 +106,10 @@ test('custom endpoint: needs baseURL + model + consent for that exact address; k
   assert.throws(() => T.resolveEngine(noModel, {}), (e) => e.code === 'engine-not-ready');
 });
 
-test('translate without consent never calls the network', async () => {
+test('translate without consent on cloud engine never calls the network', async () => {
   const f = scriptedFetch();
   await assert.rejects(
-    T.translate({ lines: ['Hello'], targetLang: 'zh-TW', config: Config.defaultConfig(), secrets: { anthropic: KEY }, fetchImpl: f }),
+    T.translate({ lines: ['Hello'], targetLang: 'zh-TW', config: cloudConfig('anthropic'), secrets: { anthropic: KEY }, fetchImpl: f }),
     (e) => e.code === 'engine-not-ready');
   assert.equal(f.calls.length, 0);
 });
@@ -80,8 +122,48 @@ test('translate with consent goes through the injected fetch to Anthropic', asyn
   assert.equal(f.calls[0].init.headers['x-api-key'], KEY);
 });
 
+test('hosted engine path: translate, testEngine, extractGlossary, annotate (with CEFR candidates), extractVocabulary', async () => {
+  const hosted = fakeHostedClient({
+    async annotateLines(args) {
+      hosted.calls.push({ method: 'annotateLines', args });
+      return { annotations: [[{ term: 'reluctant', gloss: '不情願' }, { term: 'not-in-line', gloss: '無' }]] };
+    },
+    async extractVocabSegment(args) {
+      hosted.calls.push({ method: 'extractVocabSegment', args });
+      return { entries: [vocabEntry('reluctantly', 'reluctant', 'C1')] };
+    }
+  });
+  const eng = T.resolveEngine(Config.defaultConfig(), {}, { hostedClient: hosted });
+
+  const tr = await T.translate({ client: eng, movieId: '81234', totalCues: 200, lines: ['Hi'], targetLang: 'zh-TW' });
+  assert.deepEqual(tr, ['譯:Hi']);
+  assert.equal(hosted.calls[0].args.movieId, '81234');
+  assert.equal(hosted.calls[0].args.totalCues, 200);
+
+  const tst = await T.testEngine(eng);
+  assert.equal(tst.sample, '測試譯文');
+  assert.equal(tst.quota.remaining, 6);
+
+  const gl = await T.extractGlossary({ client: eng, movieId: '81234', pairs: [{ source: 'Hopper', reference: '霍普' }], targetLang: 'zh-TW' });
+  assert.deepEqual(gl, { Hopper: '霍普' });
+
+  const ann = await T.annotate({ client: eng, movieId: '81234', lines: ['She was reluctant.'], sourceLang: 'en', targetLang: 'zh-TW', level: 'B1' });
+  assert.deepEqual(ann, [[{ term: 'reluctant', gloss: '不情願' }]]);
+  const annCall = hosted.calls.find((c) => c.method === 'annotateLines');
+  assert.ok(Array.isArray(annCall.args.candidates) && annCall.args.candidates[0].includes('reluctant'));
+
+  const voc = await T.extractVocabulary({ client: eng, movieId: '81234', lines: ['She answered reluctantly.'], targetLang: 'zh-TW' });
+  assert.equal(voc.length, 1);
+  assert.equal(voc[0].cefr, 'B2', 'word list overrides hosted model CEFR too');
+});
+
 test('engineStatus: shape, readiness, never includes a key', () => {
-  const notReady = T.engineStatus(Config.defaultConfig(), { anthropic: KEY });
+  const hostedDefault = T.engineStatus(Config.defaultConfig(), {});
+  assert.equal(hostedDefault.kind, 'hosted');
+  assert.equal(hostedDefault.active, 'hosted');
+  assert.equal(hostedDefault.ready, true);
+
+  const notReady = T.engineStatus(cloudConfig('anthropic'), { anthropic: KEY });
   assert.equal(notReady.active, undefined);
   assert.equal(notReady.hasKey, true);
   assert.equal(notReady.hasConsent, false);
@@ -166,7 +248,7 @@ test('testEngine sends only the fixed test sentence into zh-TW and reports laten
 
 test('testEngine: empty sample is an error; config form respects consent', async () => {
   await assert.rejects(T.testEngine(fakeClient('   ')), (e) => e.code === 'provider-error' && /測試句沒有拿到譯文/.test(e.message));
-  await assert.rejects(T.testEngine({ config: Config.defaultConfig(), secrets: { anthropic: KEY } }), (e) => e.code === 'engine-not-ready');
+  await assert.rejects(T.testEngine({ config: cloudConfig('anthropic'), secrets: { anthropic: KEY } }), (e) => e.code === 'engine-not-ready');
   const f = scriptedFetch(anthropicReply('好'));
   const res = await T.testEngine({ config: consentedConfig('anthropic'), secrets: { anthropic: KEY }, fetchImpl: f });
   assert.equal(res.sample, '好');

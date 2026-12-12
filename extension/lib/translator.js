@@ -20,6 +20,7 @@
   const Lexicon = req('MSLexicon', './lexicon.js');
   const Prompts = req('MSPrompts', './prompts.js');
   const CloudLLM = req('MSCloudLLM', './cloud-llm.js');
+  const HostedLLM = req('MSHostedLLM', './hosted-llm.js');
 
   class TranslatorError extends Error {
     constructor(code, message) {
@@ -54,12 +55,29 @@
     });
   }
 
+  function isHostedEngine(eng) {
+    return !!(eng && eng.isHosted === true && eng.hosted);
+  }
+
   /**
-   * The client to use, or throws engine-not-ready. Cloud needs the user's
-   * recorded consent for that provider (or that custom address).
+   * The client to use, or throws engine-not-ready.
+   * - 'hosted' (default) or 'auto' without configured BYOK -> built-in free hosted AI.
+   * - 'auto' with configured+consented BYOK or 'cloud'/'ollama'/'local' -> BYOK client.
    */
   function resolveEngine(config, secrets, opts) {
     const c = Config.normalizeConfig(config);
+    const resolved = Config.resolvedEngine(c, secrets || {});
+    if (resolved.kind === 'hosted') {
+      const hosted = (opts && opts.hostedClient) || HostedLLM;
+      if (!hosted) throw engineNotReady();
+      return {
+        kind: 'hosted',
+        isHosted: true,
+        label: resolved.label,
+        ready: true,
+        hosted: hosted
+      };
+    }
     if (!Config.hasCloudConsent(c, c.cloud)) throw engineNotReady();
     const client = cloudClient(c.cloud, secrets || {}, opts);
     if (!client) throw engineNotReady();
@@ -69,22 +87,11 @@
   /** Snapshot for `ping-native`, the popup and the options page. Never holds a key. */
   function engineStatus(config, secrets) {
     const c = Config.normalizeConfig(config);
-    const provider = c.cloud.provider;
-    let active;
-    try { resolveEngine(c, secrets || {}); active = 'cloud'; } catch (e) { active = undefined; }
-    const status = {
-      configured: c.engine,
-      provider: provider,
-      providerName: CloudLLM.providerInfo(provider).displayName,
-      model: Config.resolvedModel(c.cloud),
-      hasKey: !!(secrets && secrets[provider]),
-      hasConsent: Config.hasCloudConsent(c, c.cloud),
-      localModelId: '',
-      localModelDownloaded: false,
-      localModelLoaded: false
-    };
-    if (active) status.active = active;
-    if (provider === 'custom' && c.cloud.baseURL) status.baseURL = c.cloud.baseURL;
+    const status = Config.resolvedEngine(c, secrets || {});
+    if (status.kind === 'cloud' && CloudLLM) {
+      status.providerName = CloudLLM.providerInfo(status.provider).displayName;
+      if (status.ready) status.label = [status.providerName, status.model].filter(Boolean).join(' · ');
+    }
     return status;
   }
 
@@ -125,6 +132,23 @@
     const lines = Array.isArray(a.lines) ? a.lines.map((l) => (l == null ? '' : String(l))) : [];
     if (!lines.length) return [];
     const client = await prepareEngine(a);
+    if (isHostedEngine(client)) {
+      const glossary = a.glossary && typeof a.glossary === 'object' && Object.keys(a.glossary).length ? a.glossary : null;
+      const reference = !glossary && Array.isArray(a.reference) && a.reference.length === lines.length
+        ? a.reference.map((r) => (r == null ? null : String(r)))
+        : null;
+      const res = await client.hosted.translateLines({
+        movieId: a.movieId,
+        totalCues: a.totalCues,
+        isMovie: a.isMovie,
+        lines: lines,
+        targetLang: a.targetLang || 'zh-TW',
+        reference: reference,
+        glossary: glossary,
+        signal: a.signal
+      });
+      return Array.isArray(res && res.translations) ? res.translations : lines.map(() => '');
+    }
     const language = Lang.name(a.targetLang);
     const system = Prompts.systemPrompt(language);
     const glossaryBlock = Prompts.glossaryBlock(a.glossary, language);
@@ -170,8 +194,17 @@
    */
   async function testEngine(arg) {
     const start = Date.now();
-    const opts = arg && typeof arg.complete === 'function' ? { client: arg } : (arg || {});
+    const opts = arg && (typeof arg.complete === 'function' || isHostedEngine(arg)) ? { client: arg } : (arg || {});
     const client = await prepareEngine(opts);
+    if (isHostedEngine(client)) {
+      const res = await client.hosted.testEngine(opts.targetLang || 'zh-TW', { signal: opts.signal });
+      return {
+        latencyMs: res.latencyMs || Math.round(Date.now() - start),
+        sample: res.sample,
+        model: res.model || null,
+        quota: res.quota || null
+      };
+    }
     const language = Lang.name('zh-TW');
     const out = await generate(client, Prompts.systemPrompt(language),
       Prompts.singlePrompt(testSentence, language, null, null), 2048, opts.signal);
@@ -193,6 +226,17 @@
       .filter((p) => p && typeof p.source === 'string' && typeof p.reference === 'string');
     if (!pairs.length) return {};
     const client = await prepareEngine(a);
+    if (isHostedEngine(client)) {
+      const res = await client.hosted.extractGlossary({
+        movieId: a.movieId,
+        totalCues: a.totalCues,
+        isMovie: a.isMovie,
+        pairs: pairs,
+        targetLang: a.targetLang || 'zh-TW',
+        signal: a.signal
+      });
+      return (res && res.glossary && typeof res.glossary === 'object') ? res.glossary : {};
+    }
     const language = Lang.name(a.targetLang);
     try {
       const out = await generate(client, Prompts.glossarySystemPrompt(language),
@@ -232,6 +276,23 @@
     if (Lang.isEnglish(sourceLang)) {
       await ensureLexicon();
       candidates = lines.map((l) => Lexicon.candidates(l, level));
+    }
+    if (isHostedEngine(client)) {
+      const res = await client.hosted.annotateLines({
+        movieId: a.movieId,
+        totalCues: a.totalCues,
+        isMovie: a.isMovie,
+        lines: lines,
+        context: context,
+        reference: ref,
+        candidates: candidates,
+        sourceLang: sourceLang,
+        targetLang: targetLang,
+        level: level,
+        signal: a.signal
+      });
+      const rawAnns = Array.isArray(res && res.annotations) ? res.annotations : lines.map(() => []);
+      return Prompts.validateAnnotations(rawAnns, lines, targetLang);
     }
     let sourceLanguage;
     // trimmingCharacters(in: .whitespaces): spaces and tabs only.
@@ -326,11 +387,25 @@
       if (a.signal && a.signal.aborted) throw Object.assign(new Error('cancelled'), { name: 'AbortError', code: 'cancelled' });
       let entries;
       try {
-        entries = await extractVocabSegment(client, segments[index], language, a.signal);
+        if (isHostedEngine(client)) {
+          const res = await client.hosted.extractVocabSegment({
+            movieId: a.movieId,
+            totalCues: a.totalCues || lines.length,
+            isMovie: a.isMovie,
+            lines: segments[index],
+            targetLang: a.targetLang || 'zh-TW',
+            signal: a.signal
+          });
+          entries = Array.isArray(res && res.entries)
+            ? res.entries.filter((e) => e && typeof e.word === 'string' && typeof e.lemma === 'string' && e.lemma.trim())
+            : [];
+        } else {
+          entries = await extractVocabSegment(client, segments[index], language, a.signal);
+        }
       } catch (e) {
         if (CloudLLM.isAbortError(e)) throw e;
-        // A rejected key fails every segment the same way: stop now.
-        if (e && e.kind === 'authFailed') throw e;
+        // A rejected key or exhausted daily quota fails every segment the same way: stop now.
+        if (e && (e.kind === 'authFailed' || e.code === 'auth-failed' || e.code === 'quota-exceeded')) throw e;
         lastError = e;
         entries = [];
       }
