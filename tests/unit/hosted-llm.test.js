@@ -72,8 +72,12 @@ test('constants and sanitizeMovieId', () => {
   assert.equal(HostedLLM.SUPPORT_URL, 'https://buymeacoffee.com/ncchen');
   assert.equal(HostedLLM.sanitizeMovieId('81234567'), '81234567');
   assert.equal(HostedLLM.sanitizeMovieId('ep/1?foo=bar'), 'ep_1_foo_bar');
-  assert.equal(HostedLLM.sanitizeMovieId(''), 'unknown');
-  assert.equal(HostedLLM.sanitizeMovieId(null), 'unknown');
+  assert.equal(HostedLLM.sanitizeMovieId(''), '');
+  assert.equal(HostedLLM.sanitizeMovieId(null), '');
+  // C-1: placeholders are never sent; the server refuses them.
+  for (const p of ['unknown', 'fallback', 'UNKNOWN', 'undefined', '___']) assert.equal(HostedLLM.sanitizeMovieId(p), '');
+  assert.throws(() => HostedLLM.requireMovieId('unknown'), (e) => e.code === 'bad-request');
+  assert.equal(HostedLLM.requireMovieId('81234567'), '81234567');
   assert.equal(HostedLLM.sanitizeMovieId('a'.repeat(100)).length, 64);
   assert.match(HostedLLM.sanitizeMovieId('ep/1?foo=bar'), /^[A-Za-z0-9_-]{1,64}$/);
 });
@@ -521,7 +525,10 @@ test('hostedUsage accumulates totalLines, tokens, costUsd, deduplicates seenMovi
   // Episode 2 glossary (2 pairs) -> increments totalEpisodes to 2
   await client.extractGlossary({ movieId: 'ep_002', pairs: [{ source: 'A', reference: '甲' }, { source: 'B', reference: '乙' }], targetLang: 'zh-TW' });
   // Unknown movieId vocab (4 lines) -> should NOT increment totalEpisodes
-  await client.extractVocabSegment({ movieId: '', lines: ['w1', 'w2', 'w3', 'w4'], targetLang: 'zh-TW' });
+  await client.extractVocabSegment({ movieId: 'ep_002', lines: ['w1', 'w2', 'w3', 'w4'], targetLang: 'zh-TW' });
+  // C-1: no usable movieId -> refused locally, nothing sent, nothing counted.
+  await assert.rejects(client.extractVocabSegment({ movieId: '', lines: ['w'], targetLang: 'zh-TW' }), (e) => e.code === 'bad-request');
+  await assert.rejects(client.translateLines({ movieId: 'unknown', lines: ['w'], targetLang: 'zh-TW' }), (e) => e.code === 'bad-request');
 
   const usage = await client.getUsage();
   assert.equal(usage.firstUsedAt, 1700001000000);

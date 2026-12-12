@@ -53,7 +53,7 @@
       <section id="panel-general" class="panel" data-panel="general" hidden>
         <div id="welcomeTip" class="welcome-tip" role="status" hidden>
           <div class="welcome-tip-body">
-            <strong>安裝完成即可使用</strong> — 打開 Netflix 影片就會自動顯示免費雙語字幕，免填任何金鑰。
+            <strong>安裝完成</strong> — 在下方同意免費內建 AI 的資料使用說明後，打開 Netflix 影片就會自動顯示雙語字幕，免填任何金鑰。
           </div>
           <div class="welcome-tip-actions">
             <button type="button" id="welcomeOpenNetflix" class="btn btn-primary btn-sm">開啟 Netflix</button>
@@ -64,7 +64,7 @@
         <header class="panel-header">
           <div>
             <h1>一般設定</h1>
-            <p class="panel-subtitle">選擇字幕偏好與 AI 引擎。免費內建 AI 已開箱即用。</p>
+            <p class="panel-subtitle">選擇字幕偏好與 AI 引擎。免費內建 AI 同意後即可使用。</p>
           </div>
           <div id="engineStatusPill" class="status-pill">
             <span class="status-dot"></span>
@@ -100,9 +100,23 @@
                   <h2>MultiSub 免費內建 AI</h2>
                   <span id="hostedActiveBadge" class="hero-badge ok">預設運作中</span>
                 </div>
-                <p class="card-desc hosted-desc">開箱即用，免註冊帳號、免申請 API Key，由 MultiSub 雲端伺服器提供 AI 翻譯、生字標註與生詞本整理。</p>
+                <p class="card-desc hosted-desc">按一下同意即可使用，免註冊帳號、免申請 API Key，由 MultiSub 雲端伺服器提供 AI 翻譯、生字標註與生詞本整理。</p>
               </div>
               <button type="button" id="switchToHostedBtn" class="btn btn-primary btn-sm" hidden>切回免費內建 AI</button>
+            </div>
+
+            <div id="hostedConsentBox" class="hosted-consent" hidden>
+              <p class="hosted-consent-title">使用前請先確認資料如何處理</p>
+              <ul class="hosted-consent-list">
+                <li>要翻譯或標註的字幕文字會傳送到 MultiSub 伺服器（multisub-api.ncchen99.workers.dev，Cloudflare 託管），再交給 Google Gemini（必要時 Anthropic Claude）處理。</li>
+                <li>為了計算每日額度與防止濫用，會送出一組由瀏覽器環境資訊算出的假名化裝置代碼（雜湊值）；伺服器只以加鹽雜湊後的 IP 計算額度與限流，當日用量紀錄隔天自動刪除，不保存原始 IP。</li>
+                <li>翻譯結果以字幕內容的雜湊為鍵，在伺服器快取最多 30 天，供重看同一集時使用；快取裡沒有任何帳號或裝置資訊。</li>
+                <li>不想傳送任何資料？可以改用下方「自備 API Key」或本機 Ollama。</li>
+              </ul>
+              <div class="hosted-actions">
+                <button type="button" id="hostedConsentBtn" class="btn btn-primary btn-sm">同意並啟用免費 AI</button>
+                <a href="https://github.com/ncchen99/Multisub-Chrome/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer" class="inline-link">隱私權政策 ↗</a>
+              </div>
             </div>
 
             <div class="quota-box">

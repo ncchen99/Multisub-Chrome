@@ -59,9 +59,22 @@
   // ---------------------------------------------------------------------------
   // Pure helpers
   // ---------------------------------------------------------------------------
+  // C-1: the server refuses placeholder ids (each would unlock one shared
+  // "title" for every request without a real id), so none is ever sent.
+  const PLACEHOLDER_MOVIE_IDS = new Set(['unknown', 'fallback', 'undefined', 'null', 'none', 'nan', 'default', 'na', 'n_a', 'n-a']);
+
+  /** The id as the server accepts it, or '' when there is no usable title id. */
   function sanitizeMovieId(id) {
     const cleaned = String(id == null ? '' : id).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64);
-    return cleaned || 'unknown';
+    if (!cleaned || /^[_-]+$/.test(cleaned) || PLACEHOLDER_MOVIE_IDS.has(cleaned.toLowerCase())) return '';
+    return cleaned;
+  }
+
+  /** sanitizeMovieId, or throws before anything is sent. */
+  function requireMovieId(id) {
+    const movieId = sanitizeMovieId(id);
+    if (!movieId) throw new HostedLLMError('bad-request', '無法辨識這部影片，免費 AI 需要 Netflix 影片編號，請重新整理頁面再試。');
+    return movieId;
   }
 
   function normalizeSignals(raw) {
@@ -233,7 +246,7 @@
       const m = root.chrome && root.chrome.runtime && root.chrome.runtime.getManifest && root.chrome.runtime.getManifest();
       if (m && m.version) return String(m.version);
     } catch (e) { /* ignore */ }
-    return '1.1.0';
+    return '1.1.1';
   }
 
   function headerValue(h, name) {
@@ -587,7 +600,7 @@
       const a = args || {};
       const allLines = Array.isArray(a.lines) ? a.lines.map((l) => (l == null ? '' : String(l))) : [];
       if (!allLines.length) return { translations: [], model: null, cached: false, usage: null, quota: null };
-      const movieId = sanitizeMovieId(a.movieId);
+      const movieId = requireMovieId(a.movieId);
       const targetLang = String(a.targetLang || 'zh-TW');
       const hasRef = Array.isArray(a.reference) && a.reference.length === allLines.length;
       const glossary = a.glossary && typeof a.glossary === 'object' && Object.keys(a.glossary).length ? a.glossary : null;
@@ -637,7 +650,7 @@
         .filter((p) => p && typeof p.source === 'string' && typeof p.reference === 'string')
         .map((p) => ({ source: p.source, reference: p.reference }));
       if (!allPairs.length) return { glossary: {}, model: null, cached: false, usage: null, quota: null };
-      const movieId = sanitizeMovieId(a.movieId);
+      const movieId = requireMovieId(a.movieId);
       const targetLang = String(a.targetLang || 'zh-TW');
 
       const merged = {};
@@ -682,7 +695,7 @@
       const a = args || {};
       const allLines = Array.isArray(a.lines) ? a.lines.map((l) => (l == null ? '' : String(l))) : [];
       if (!allLines.length) return { annotations: [], model: null, cached: false, usage: null, quota: null };
-      const movieId = sanitizeMovieId(a.movieId);
+      const movieId = requireMovieId(a.movieId);
       const sourceLang = a.sourceLang == null ? 'en' : String(a.sourceLang);
       const targetLang = a.targetLang == null ? 'zh-TW' : String(a.targetLang);
       const level = a.level == null ? 'B1' : String(a.level);
@@ -739,7 +752,7 @@
       const a = args || {};
       const allLines = Array.isArray(a.lines) ? a.lines.map((l) => (l == null ? '' : String(l))) : [];
       if (!allLines.length) return { entries: [], model: null, cached: false, usage: null, quota: null };
-      const movieId = sanitizeMovieId(a.movieId);
+      const movieId = requireMovieId(a.movieId);
       const targetLang = String(a.targetLang || 'zh-TW');
 
       const entries = [];
@@ -806,6 +819,7 @@
     QUOTA_STALE_MS: QUOTA_STALE_MS,
     HostedLLMError: HostedLLMError,
     sanitizeMovieId: sanitizeMovieId,
+    requireMovieId: requireMovieId,
     normalizeSignals: normalizeSignals,
     fingerprintPayload: fingerprintPayload,
     computeDeviceHash: computeDeviceHash,

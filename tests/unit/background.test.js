@@ -475,6 +475,38 @@ test('cache-delete removes one episode group (all four keys) and leaves the rest
   assert.deepEqual(list.entries.map((e) => e.movieId), ['99999']);
 });
 
+test('P-1/P-8: the cache index reads all of storage once, then follows storage.onChanged', async () => {
+  const storage = createMemoryStorage(seededCache());
+  let fullReads = 0;
+  const get = storage.get.bind(storage);
+  storage.get = (keys) => { if (keys == null) fullReads++; return get(keys); };
+  const bg = loadBackground({ storage });
+  const first = (await bg.send({ type: 'cache-list' })).entries;
+  const reads = fullReads;
+  for (let i = 0; i < 5; i++) assert.deepEqual((await bg.send({ type: 'cache-list' })).entries, first);
+  assert.equal(fullReads, reads, 'no further storage.local.get(null) after the first listing');
+
+  // Same answer as a fresh full scan, after writes and removals.
+  await storage.set({ 'ms:777:zh-TW:en': { v: 1, translations: ['a', 'b'], savedAt: 9000 } });
+  await storage.remove(['ms:an:99999:ja:en']);
+  await storage.set({ 'mstitle:777:zh-TW:en': { seriesTitle: 'New Show', episodeTitle: 'Pilot', seasonNumber: 2 } });
+  const after = (await bg.send({ type: 'cache-list' })).entries;
+  const sortRows = (rows) => JSON.stringify(rows.slice().sort((x, y) => x.movieId.localeCompare(y.movieId)));
+  assert.equal(sortRows(after), sortRows(bg.exports.buildCacheIndex(storage.snapshot())));
+  assert.deepEqual(after.map((e) => e.movieId).sort(), ['777', '81234567']);
+  assert.equal(after.find((e) => e.movieId === '777').seriesTitle, 'New Show');
+  assert.equal(fullReads, reads, 'still no second full read');
+
+  // pruneCache reuses the summaries: stale schema entries go, no full read.
+  await storage.set({ 'ms:old:zh-TW:en': { v: 0, translations: ['x'], savedAt: 1 } });
+  await bg.exports.pruneCache();
+  assert.equal(storage.data.has('ms:old:zh-TW:en'), false);
+  assert.equal(fullReads, reads);
+  // A returned listing is a copy: mutating it doesn't corrupt the memo.
+  after[0].movieId = 'mutated';
+  assert.ok(!(await bg.send({ type: 'cache-list' })).entries.some((e) => e.movieId === 'mutated'));
+});
+
 test('cache-delete clearAll wipes ms:* and mstitle:* only', async () => {
   const bg = loadBackground({ initial: seededCache() });
   await bg.send({ type: 'cache-delete', clearAll: true });
@@ -793,6 +825,22 @@ test('hosted handlers: register-signals, refresh-quota, hosted-test, usage-get, 
       return fakeResponse(404, { ok: false, error: 'bad-request' });
     }
   });
+
+  // H-3: before consent nothing reaches the hosted server.
+  const pre = await bg.send({ type: 'hosted-register-signals', signals: { hasWindowSignals: true, screenWidth: 1, screenHeight: 1, timezone: 'UTC' } }, CONTENT);
+  assert.equal(pre.consentRequired, true);
+  assert.equal((await bg.send({ type: 'hosted-refresh-quota' }, PAGE)).error, 'consent-required');
+  assert.equal((await bg.send({ type: 'hosted-test' }, PAGE)).error, 'consent-required');
+  const p0 = bg.connect('multisub');
+  p0.post({ type: 'job', kind: 'translate', movieId: '81230000', targetLang: 'zh-TW', sourceLang: 'en', lines: ['Hi'] });
+  assert.equal((await p0.waitFor((m) => m.type === 'error' || m.type === 'done')).code, 'consent-required');
+  assert.equal(bg.fetchCalls.filter((c) => c.url.includes('workers.dev')).length, 0, 'no request before consent');
+  assert.equal((await bg.send({ type: 'engine-get' }, PAGE)).engine.needsConsent, true);
+  const consent = await bg.send({ type: 'hosted-consent' }, PAGE);
+  assert.equal(consent.ok, true);
+  assert.equal(consent.engine.ready, true);
+  assert.ok(bg.storage.data.get('config').hostedConsent > 0);
+  assert.equal((await bg.send({ type: 'hosted-consent' }, CONTENT)).error, 'forbidden', 'only extension pages may consent');
 
   // Register device signals from content script
   const reg = await bg.send({

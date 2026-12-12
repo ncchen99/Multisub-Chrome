@@ -228,8 +228,19 @@
     return (t && t.language) || '';
   }
 
+  // P-5: render runs every animation frame; look the <video> up again only
+  // when the cached one left the document, or at most once a second (in case
+  // Netflix adds a new player while the old element is still attached).
+  const VIDEO_RECHECK_MS = 1000;
+  let cachedVideo = null;
+  let cachedVideoAt = 0;
+
   function getVideo() {
-    return document.querySelector('video');
+    const now = Date.now();
+    if (cachedVideo && cachedVideo.isConnected && now - cachedVideoAt < VIDEO_RECHECK_MS) return cachedVideo;
+    cachedVideo = document.querySelector('video');
+    cachedVideoAt = now;
+    return cachedVideo;
   }
 
   function pageCommand(msg) {
@@ -1099,9 +1110,39 @@
   // Netflix renders each subtitle line in its own container with <br>s in
   // between; textContent would glue the lines together, and innerText loses
   // them while the element is hidden in merged mode, so walk the nodes.
+  //
+  // P-6: the walk runs only after a MutationObserver saw the subtitle
+  // container change (or the container itself was replaced); otherwise the
+  // last text is reused. Without MutationObserver every call walks.
+  const domSub = { container: null, observer: null, dirty: true, text: '', checkedAt: 0 };
+
+  function observeDomSubtitle(container) {
+    if (domSub.observer) domSub.observer.disconnect();
+    domSub.observer = null;
+    domSub.container = container;
+    domSub.dirty = true;
+    if (container && typeof MutationObserver === 'function') {
+      domSub.observer = new MutationObserver(() => { domSub.dirty = true; });
+      domSub.observer.observe(container, { childList: true, characterData: true, subtree: true });
+    }
+  }
+
   function readDomSubtitle() {
-    const container = document.querySelector('.player-timedtext');
+    const now = Date.now();
+    let container = domSub.container;
+    if (!container || !container.isConnected || now - domSub.checkedAt >= VIDEO_RECHECK_MS) {
+      container = document.querySelector('.player-timedtext');
+      domSub.checkedAt = now;
+      if (container !== domSub.container) observeDomSubtitle(container);
+    }
     if (!container) return '';
+    if (!domSub.dirty && domSub.observer) return domSub.text;
+    domSub.dirty = false;
+    domSub.text = walkDomSubtitle(container);
+    return domSub.text;
+  }
+
+  function walkDomSubtitle(container) {
     let out = '';
     (function walk(node) {
       for (const child of node.childNodes) {
@@ -1359,6 +1400,9 @@
   // renders `bottom` with glosses; `second`: `bottom` is the second language,
   // drawn under the original (ours, or Netflix's own in the non-merged
   // layout), rather than the original itself.
+  let renderSegRef = null;
+  let renderSegId = 0;
+
   function render(frame) {
     if (!overlay) return;
     const hint = currentHint();
@@ -1370,7 +1414,14 @@
     // change size halfway through whenever its cue outlasts the English one.
     const twoLines = !!frame.bottom && !!frame.second;
     const reserveSecond = !hint && !!frame.top && !frame.bottom && !!frame.second && expectsSecondLine();
-    const segKey = frame.segments ? JSON.stringify(frame.segments) : '';
+    // P-5: segments are memoized (annotatedSegments returns the same array
+    // until the text or the gloss plan changes), so identity stands in for
+    // the old per-frame JSON.stringify of the whole array.
+    if (frame.segments !== renderSegRef) {
+      renderSegRef = frame.segments;
+      renderSegId++;
+    }
+    const segKey = frame.segments ? String(renderSegId) : '';
     const key = frame.top + '\u0001' + frame.bottom + '\u0001' + segKey + '\u0001' + hint + '\u0001' + twoLines + '\u0001' + reserveSecond;
     if (state.lastRenderedKey === key) return;
     state.lastRenderedKey = key;
@@ -2112,6 +2163,7 @@
     state.pendingTitleRequests.clear();
     const keepNativeClass = by ? !!by.managesNative : nativeClassHeldByOlderBuild();
     window.removeEventListener('message', onWindowMessage);
+    if (domSub.observer) { domSub.observer.disconnect(); domSub.observer = null; }
     try { api.storage.onChanged.removeListener(onStorageChanged); } catch (e) { /* context gone */ }
     try { api.runtime.onMessage.removeListener(onRuntimeMessage); } catch (e) { /* context gone */ }
     removeToast();

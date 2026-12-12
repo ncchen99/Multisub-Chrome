@@ -1,4 +1,4 @@
-// Real Chrome end-to-end suite for MultiSub for Chrome v1.1.0.
+// Real Chrome end-to-end suite for MultiSub for Chrome v1.1.1.
 //
 //   node tests/e2e/chrome-e2e.test.mjs
 //
@@ -529,7 +529,7 @@ const chromePath = findChrome();
 const apiKey = loadApiKey();
 const skip = !chromePath ? 'Google Chrome not found (set CHROME_PATH)' : false;
 
-test('MultiSub v1.1.0 in real Chrome (Free Hosted AI + Minimalist UI + BYOK)', { skip, timeout: 15 * 60 * 1000 }, async (t) => {
+test('MultiSub v1.1.1 in real Chrome (Free Hosted AI + Minimalist UI + BYOK)', { skip, timeout: 15 * 60 * 1000 }, async (t) => {
   const browser = new Browser(chromePath);
   let options = null;
   let current = null;
@@ -559,14 +559,14 @@ test('MultiSub v1.1.0 in real Chrome (Free Hosted AI + Minimalist UI + BYOK)', {
     await browser.launch();
     t.diagnostic('Chrome: ' + browser.version + ' (' + (process.env.E2E_HEADED === '1' ? 'headed' : 'headless=new') + ')');
 
-    await step('0) extension v1.1.0 loads with service worker and MSHostedLLM', { provides: 'extension' }, async () => {
+    await step('0) extension v1.1.1 loads with service worker and MSHostedLLM', { provides: 'extension' }, async () => {
       const id = await browser.ensureExtension();
       t.diagnostic('extension ' + id + ' loaded via ' + browser.loadedVia);
       assert.match(id, /^[a-p]{32}$/);
       assert.equal(id, browser.expectedId, 'unpacked extension id derives from its path');
       const manifest = await browser.worker.evaluate('chrome.runtime.getManifest()');
       assert.equal(manifest.name, 'MultiSub');
-      assert.equal(manifest.version, '1.1.0');
+      assert.equal(manifest.version, '1.1.1');
       assert.equal(manifest.manifest_version, 3);
       const ready = await browser.worker.evaluate(
         'globalThis.__multisubBackgroundReady === true && typeof MSHostedLLM === "object" && typeof MSTranslator === "object" && typeof MSVocab === "object"'
@@ -577,12 +577,32 @@ test('MultiSub v1.1.0 in real Chrome (Free Hosted AI + Minimalist UI + BYOK)', {
     // -----------------------------------------------------------------------
     // a) Default Free Hosted AI out of the box (live /v1/test + /v1/translate)
     // -----------------------------------------------------------------------
-    await step('a) options#general: default Free Hosted AI ready out of the box, live /v1/test & /v1/translate', { needs: ['extension'], provides: 'hosted' }, async () => {
+    await step('a) options#general: default Free Hosted AI after one-click consent (H-3), live /v1/test & /v1/translate', { needs: ['extension'], provides: 'hosted' }, async () => {
       options = current = await browser.openPage(browser.url('options.html#general'), 'options');
       await options.waitFor(`!document.getElementById('panel-general').hidden && document.getElementById('engineStatusText').textContent !== '載入中…'`, { label: 'general panel' });
 
       const navTabs = await options.evaluate(`[...document.querySelectorAll('.nav-item')].map((a) => a.dataset.tab)`);
       assert.deepEqual(navTabs, ['general', 'styles', 'vocab', 'about'], 'minimalist 3 main tabs + about');
+
+      // H-3: hosted is the default engine, but nothing is sent before consent.
+      const pre = await options.evaluate(`({
+        pillClass: $('engineStatusPill').className,
+        pillText: $('engineStatusText').textContent,
+        badge: $('hostedActiveBadge').textContent,
+        consentShown: !$('hostedConsentBox').hidden,
+        consentText: $('hostedConsentBox').textContent
+      })`);
+      assert.equal(pre.pillClass, 'status-pill warn');
+      assert.equal(pre.pillText, '免費內建 AI · 等待你同意後啟用');
+      assert.equal(pre.badge, '尚未啟用');
+      assert.equal(pre.consentShown, true);
+      assert.match(pre.consentText, /multisub-api\.ncchen99\.workers\.dev/);
+      assert.match(pre.consentText, /30 天/);
+      assert.match(pre.consentText, /雜湊/);
+      const blocked = await options.evaluate(`chrome.runtime.sendMessage({ type: 'hosted-test' })`);
+      assert.equal(blocked.error, 'consent-required', 'hosted test refused before consent');
+      await options.click('#hostedConsentBtn');
+      await options.waitFor(`$('engineStatusText').textContent === '免費內建 AI · 運作中' && $('hostedConsentBox').hidden`, { label: 'hosted consent recorded' });
 
       const state0 = await options.evaluate(`({
         pillClass: $('engineStatusPill').className,
@@ -668,7 +688,7 @@ test('MultiSub v1.1.0 in real Chrome (Free Hosted AI + Minimalist UI + BYOK)', {
       assert.equal(about.supportHref, EXPECTED_SUPPORT_URL);
       assert.equal(about.supportTarget, '_blank');
       assert.match(about.supportRel, /noopener/);
-      assert.equal(about.version, 'v1.1.0');
+      assert.equal(about.version, 'v1.1.1');
       t.diagnostic('about stats: ' + about.linesText + ', ' + about.epsText + ', ' + about.costText);
     });
 

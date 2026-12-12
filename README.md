@@ -6,11 +6,11 @@
 
 <p align="center">
   在 Google Chrome（Windows / macOS）看 Netflix 時，同時顯示兩種語言的字幕。<br>
-  <strong>v1.1.0 內建免費 AI 開箱即用</strong> — 免註冊、免填 API Key，安裝後打開 Netflix 立刻享有雙語字幕、AI 翻譯、難字標註與生詞本。
+  <strong>v1.1.1 內建免費 AI</strong> — 免註冊、免填 API Key，安裝後在設定頁按一下同意，打開 Netflix 即享有雙語字幕、AI 翻譯、難字標註與生詞本。
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-1.1.0-16a34a" alt="Version 1.1.0">
+  <img src="https://img.shields.io/badge/Version-1.1.1-16a34a" alt="Version 1.1.1">
   <img src="https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4?logo=googlechrome&logoColor=white" alt="Chrome Manifest V3">
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-555555" alt="Windows & macOS">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a>
@@ -37,7 +37,7 @@
 
 ### v1.1.0 全新極簡體驗
 
-- **開箱即用的 MultiSub 免費內建 AI**：安裝後無需設定任何 API Key 或註冊帳號，立即提供 AI 字幕翻譯、生字標註與生詞本整理。
+- **MultiSub 免費內建 AI**：安裝後無需設定任何 API Key 或註冊帳號，在設定頁同意資料使用說明後即提供 AI 字幕翻譯、生字標註與生詞本整理。
   - **每日免費 6 點額度**：每集影集消耗 `1` 點、電影（超過 900 句）消耗 `2` 點，等於每天免費看 **6 集影集或 3 部電影**。
   - 同一部影片在同一 UTC 日內重複觀看**不再重複扣點**；額度於每日 `UTC 00:00` 自動重置。
 - **極簡現代化介面**：
@@ -53,7 +53,7 @@
 
 ### 1. MultiSub 免費內建 AI（預設）
 - 端點：`https://multisub-api.ncchen99.workers.dev`
-- 免帳號、免設定、開箱即用，每日 6 點免費額度（6 集影集或 3 部電影）。
+- 免帳號、免金鑰，同意後即可使用，每日 6 點免費額度（6 集影集或 3 部電影）。
 
 ### 2. 進階：自備 API Key 或本機模型（BYOK / Ollama）
 若超過每日免費額度，或想指定特定模型／完全離線運作，可在 **設定頁 → 一般設定 →「進階：改用自己的 API Key 或本機模型 (BYOK / Ollama)」** 切換，隨時也可一鍵切回免費內建 AI：
@@ -93,7 +93,7 @@
 # 執行真實 Chrome 端對端（E2E）測試（驗證免費內建 AI、極簡 UI 與 BYOK 流程）
 ANTHROPIC_API_KEY="sk-ant-..." ./tests/run.sh --e2e
 
-# 打包 Chrome Web Store 上架用 zip（輸出至 dist/multisub-chrome-v1.1.0.zip）
+# 打包 Chrome Web Store 上架用 zip（輸出至 dist/multisub-chrome-v1.1.1.zip）
 ./scripts/package.sh
 ```
 

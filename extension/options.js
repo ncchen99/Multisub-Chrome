@@ -190,7 +190,16 @@ function updateEngineHeaderPill() {
   const badge = $('hostedActiveBadge');
   const switchBtn = $('switchToHostedBtn');
 
-  if (eng && eng.active === 'hosted') {
+  $('hostedConsentBox').hidden = !(eng && eng.active === 'hosted' && eng.needsConsent);
+  if (eng && eng.active === 'hosted' && eng.needsConsent) {
+    pill.className = 'status-pill warn';
+    $('engineStatusText').textContent = '免費內建 AI · 等待你同意後啟用';
+    dot.hidden = false;
+    dot.className = 'nav-dot warn';
+    badge.className = 'hero-badge byok';
+    badge.textContent = '尚未啟用';
+    switchBtn.hidden = true;
+  } else if (eng && eng.active === 'hosted') {
     pill.className = 'status-pill ok';
     $('engineStatusText').textContent = '免費內建 AI · 運作中';
     dot.hidden = false;
@@ -304,6 +313,25 @@ async function onHostedRefreshQuota() {
   } finally {
     btn.disabled = false;
     btn.textContent = '重新整理額度';
+  }
+}
+
+async function onHostedConsent() {
+  const btn = $('hostedConsentBtn');
+  btn.disabled = true;
+  try {
+    const res = await send({ type: 'hosted-consent' });
+    if (res && res.ok) {
+      showHostedTestResult('ok', '已啟用 MultiSub 免費內建 AI。打開 Netflix 影片就能使用。');
+      await refreshEngine();
+      send({ type: 'hosted-refresh-quota' }).then((q) => {
+        if (q && q.ok && q.quota) { state.quota = q.quota; renderQuotaCard(); }
+      }).catch(() => {});
+    } else {
+      showHostedTestResult('err', '無法儲存：' + ((res && res.detail) || MS.errorText(res && res.error)));
+    }
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -1178,6 +1206,7 @@ function bindEvents() {
   $('hostedTestBtn').addEventListener('click', onHostedTest);
   $('hostedRefreshQuotaBtn').addEventListener('click', onHostedRefreshQuota);
   $('switchToHostedBtn').addEventListener('click', onSwitchToHosted);
+  $('hostedConsentBtn').addEventListener('click', onHostedConsent);
 
   // BYOK drawer
   $('aiProvider').addEventListener('change', () => {

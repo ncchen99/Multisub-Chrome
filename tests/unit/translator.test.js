@@ -67,9 +67,18 @@ function fakeHostedClient(overrides) {
 // ---------------------------------------------------------------------------
 // Engine resolution & consent gating
 // ---------------------------------------------------------------------------
+const consentedDefault = () => Config.recordHostedConsent(Config.defaultConfig(), 1);
+
+test('H-3: hosted without consent -> consent-required, the hosted client is never used', async () => {
+  const hosted = fakeHostedClient();
+  assert.throws(() => T.resolveEngine(Config.defaultConfig(), {}, { hostedClient: hosted }), (e) => e.code === 'consent-required');
+  assert.throws(() => T.resolveEngine({ engine: 'auto' }, {}, { hostedClient: hosted }), (e) => e.code === 'consent-required');
+  assert.equal(hosted.calls.length, 0);
+});
+
 test('resolveEngine: default config resolves to built-in free hosted AI', () => {
   const hosted = fakeHostedClient();
-  const eng = T.resolveEngine(Config.defaultConfig(), {}, { hostedClient: hosted });
+  const eng = T.resolveEngine(consentedDefault(), {}, { hostedClient: hosted });
   assert.equal(eng.kind, 'hosted');
   assert.equal(eng.isHosted, true);
   assert.equal(eng.ready, true);
@@ -133,7 +142,7 @@ test('hosted engine path: translate, testEngine, extractGlossary, annotate (with
       return { entries: [vocabEntry('reluctantly', 'reluctant', 'C1')] };
     }
   });
-  const eng = T.resolveEngine(Config.defaultConfig(), {}, { hostedClient: hosted });
+  const eng = T.resolveEngine(consentedDefault(), {}, { hostedClient: hosted });
 
   const tr = await T.translate({ client: eng, movieId: '81234', totalCues: 200, lines: ['Hi'], targetLang: 'zh-TW' });
   assert.deepEqual(tr, ['譯:Hi']);
@@ -158,10 +167,11 @@ test('hosted engine path: translate, testEngine, extractGlossary, annotate (with
 });
 
 test('engineStatus: shape, readiness, never includes a key', () => {
-  const hostedDefault = T.engineStatus(Config.defaultConfig(), {});
+  const hostedDefault = T.engineStatus(consentedDefault(), {});
   assert.equal(hostedDefault.kind, 'hosted');
   assert.equal(hostedDefault.active, 'hosted');
   assert.equal(hostedDefault.ready, true);
+  assert.equal(T.engineStatus(Config.defaultConfig(), {}).ready, false);
 
   const notReady = T.engineStatus(cloudConfig('anthropic'), { anthropic: KEY });
   assert.equal(notReady.active, undefined);

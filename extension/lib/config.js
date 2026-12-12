@@ -204,6 +204,7 @@
   }
 
   const MSG_SCHEME = 'API 網址格式不正確，請以 http:// 或 https:// 開頭。';
+  const MSG_PLAIN_HTTP = 'API 網址格式不正確：遠端伺服器請使用 https://，http:// 只能用於本機（localhost、127.0.0.1、[::1]），以免 API Key 與字幕以明文傳送。';
   const MSG_FORMAT = 'API 網址格式不正確。主機名稱請用英文字母、數字、點或連字號，網址裡不要有帳號密碼（@）、反斜線或空白。';
 
   const isAsciiDigit = (ch) => ch >= '0' && ch <= '9';
@@ -282,7 +283,21 @@
         normalizedBaseURL(trimmed) == null) {
       return MSG_FORMAT;
     }
+    // L-3: a key sent over plain http is readable on the way; only the
+    // machine itself (LM Studio, Ollama) may be reached without TLS.
+    if (trimmed.slice(0, schemeEnd).toLowerCase() === 'http' && !isLoopbackURL(trimmed)) {
+      return MSG_PLAIN_HTTP;
+    }
     return null;
+  }
+
+  function isLoopbackURL(raw) {
+    const c = parseURLComponents(trimWS(raw));
+    if (!c || c.host == null) return false;
+    let host = String(c.host).toLowerCase();
+    if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
+    if (host === 'localhost' || host === '::1') return true;
+    return isDottedDecimalIPv4(host) && host.split('.')[0] === '127';
   }
 
   // ---------------------------------------------------------------------------
@@ -315,8 +330,22 @@
       cloud: defaultCloud(),
       prefs: null,
       onboardingCompleted: false,
-      cloudConsent: {}
+      cloudConsent: {},
+      // H-3: when the user agreed to send subtitles to the MultiSub hosted
+      // service (ms since epoch), or null. Nothing reaches the server before.
+      hostedConsent: null
     };
+  }
+
+  function hasHostedConsent(config) {
+    const v = config && config.hostedConsent;
+    return typeof v === 'number' && Number.isFinite(v) && v > 0;
+  }
+
+  /** Mutates and returns `config`. */
+  function recordHostedConsent(config, timestamp) {
+    config.hostedConsent = typeof timestamp === 'number' ? timestamp : Date.now();
+    return config;
   }
 
   function hasValidByok(config, secrets) {
@@ -346,12 +375,14 @@
 
     const useHosted = c.engine === 'hosted' || (c.engine === 'auto' && !byokReady);
     if (useHosted) {
+      const consented = hasHostedConsent(c);
       return {
         kind: 'hosted',
         active: 'hosted',
         configured: c.engine,
         label: 'MultiSub 免費 AI',
-        ready: true,
+        ready: consented,
+        needsConsent: !consented,
         provider: 'hosted',
         providerName: 'MultiSub 免費 AI',
         model: '免費內建 AI',
@@ -439,6 +470,8 @@
       if (key != null && consent[key] == null) consent[key] = legacy;
     }
     out.cloudConsent = consent;
+    out.hostedConsent = typeof r.hostedConsent === 'number' && Number.isFinite(r.hostedConsent) && r.hostedConsent > 0
+      ? r.hostedConsent : null;
     if (ENGINE_IDS.includes(r.engine)) {
       out.engine = r.engine;
     } else if (r.engine == null && Object.keys(consent).length > 0) {
@@ -566,6 +599,8 @@
     hasValidByok: hasValidByok,
     resolvedEngine: resolvedEngine,
     consentKey: consentKey,
+    hasHostedConsent: hasHostedConsent,
+    recordHostedConsent: recordHostedConsent,
     hasCloudConsent: hasCloudConsent,
     recordCloudConsent: recordCloudConsent,
     createStore: createStore,

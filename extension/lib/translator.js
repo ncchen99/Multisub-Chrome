@@ -31,6 +31,7 @@
     }
   }
   const engineNotReady = () => new TranslatorError('engine-not-ready', '還沒設定 AI 引擎：請到 MultiSub 設定頁設定 AI 引擎與 API Key。');
+  const consentRequired = () => new TranslatorError('consent-required', '使用免費內建 AI 前，請先到 MultiSub 設定頁同意資料使用說明。');
 
   const isRefusal = (e) => !!e && e.isRefusal === true;
 
@@ -70,6 +71,8 @@
     if (resolved.kind === 'hosted') {
       const hosted = (opts && opts.hostedClient) || HostedLLM;
       if (!hosted) throw engineNotReady();
+      // H-3: no subtitle leaves the browser for the hosted service without consent.
+      if (!Config.hasHostedConsent(c)) throw consentRequired();
       return {
         kind: 'hosted',
         isHosted: true,

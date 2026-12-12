@@ -108,7 +108,7 @@ const TRANSIENT_CODES = new Set(['rate-limited', 'network', 'provider-error']);
 // Codes no other chunk can get past (the engine itself isn't usable), so the
 // whole job stops. Anything else only costs the chunk that hit it.
 const FATAL_CODES = new Set((typeof MS !== 'undefined' && MS.FATAL_CODES) || [
-  'auth-failed', 'engine-not-ready', 'model-not-ready', 'native-unavailable', 'quota-exceeded'
+  'auth-failed', 'engine-not-ready', 'consent-required', 'model-not-ready', 'native-unavailable', 'quota-exceeded'
 ]);
 // ...unless chunks keep failing one after another, which means the service
 // is down rather than one batch being odd.
@@ -284,6 +284,7 @@ function finishJob(job, msg) {
 // engine settings or keys makes the cached engine status stale.
 api.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
+  onCacheStorageChanged(changes);
   if (changes.config || changes.secrets) forgetEngine();
   if (!changes.settings) return;
   const wasEnabled = (changes.settings.oldValue || {}).enabled !== false;
@@ -397,7 +398,7 @@ async function startJob(conn, msg) {
     cancelled: false,
     failure: null,
     ended: false,
-    save: { running: null, again: false }
+    save: { running: null, again: false, timer: null, lastAt: 0 }
   };
   job.cancel = () => { job.cancelled = true; };
   job.superseded = () => job.cancelled || generations.get(key) !== generation;
@@ -501,8 +502,26 @@ function cacheValue(job) {
   return { v: CACHE_SCHEMA_VERSION, level: job.level, annotations: job.items.slice(), savedAt: Date.now() };
 }
 
-// Writes are coalesced: one at a time, always of the latest in-memory state.
+// P-7: a long episode finishes a chunk every second or two, and each write
+// stores the whole episode, so writes are throttled to one per
+// SAVE_INTERVAL_MS (first one right away, the rest trailing). flushSave()
+// writes anything still queued when the job ends or stops.
+const SAVE_INTERVAL_MS = 1000;
+
 function scheduleSave(job) {
+  if (job.save.timer) return null; // a trailing write is already queued
+  const wait = Math.max(0, (job.save.lastAt || 0) + SAVE_INTERVAL_MS - Date.now());
+  if (wait === 0) return writeSave(job);
+  job.save.timer = setTimeout(() => {
+    job.save.timer = null;
+    writeSave(job);
+  }, wait);
+  return null;
+}
+
+// Writes are coalesced: one at a time, always of the latest in-memory state.
+function writeSave(job) {
+  job.save.lastAt = Date.now();
   if (job.save.running) {
     job.save.again = true;
     return job.save.running;
@@ -522,6 +541,11 @@ function scheduleSave(job) {
 }
 
 async function flushSave(job) {
+  if (job.save.timer) {
+    clearTimeout(job.save.timer);
+    job.save.timer = null;
+    writeSave(job);
+  }
   while (job.save.running) await job.save.running;
 }
 
@@ -748,12 +772,12 @@ async function runLine(conn, msg, kind, text, targetLang, level, cacheId) {
     let result;
     if (kind === 'translate') {
       const translations = await MSTranslator.translate({
-        movieId: msg.movieId || 'fallback', lines: [text], targetLang: targetLang
+        movieId: msg.movieId || '', lines: [text], targetLang: targetLang
       });
       result = Array.isArray(translations) && translations[0] != null ? String(translations[0]) : '';
     } else {
       const annotations = await MSTranslator.annotate({
-        movieId: msg.movieId || 'fallback',
+        movieId: msg.movieId || '',
         lines: [text], context: [], reference: [null],
         // `sourceLang` is an optional extra on the 'line' message.
         sourceLang: String(msg.sourceLang || ''), targetLang: targetLang, level: level
@@ -803,15 +827,16 @@ function cacheGroupOfKey(key) {
 // MAX_CACHED_EPISODES by age. Called after every completed job.
 async function pruneCache() {
   try {
-    const all = await api.storage.local.get(null);
-    const keys = Object.keys(all).filter((k) => k.startsWith(MS.CACHE_PREFIX));
-    const stale = keys.filter((k) => !all[k] || all[k].v !== CACHE_SCHEMA_VERSION);
+    // P-8: the in-memory summaries already know every key's schema and age.
+    const summaries = await cacheSummaries();
+    const keys = [...summaries.keys()].filter((k) => k.startsWith(MS.CACHE_PREFIX));
+    const stale = keys.filter((k) => summaries.get(k).v !== CACHE_SCHEMA_VERSION);
     if (stale.length) await api.storage.local.remove(stale);
 
     const staleSet = new Set(stale);
     const fresh = keys
       .filter((k) => !staleSet.has(k))
-      .map((k) => ({ key: k, savedAt: (all[k] && all[k].savedAt) || 0 }))
+      .map((k) => ({ key: k, savedAt: summaries.get(k).savedAt }))
       .sort((a, b) => a.savedAt - b.savedAt);
     let survivingKeys = fresh.map((e) => e.key);
     if (fresh.length > MAX_CACHED_EPISODES) {
@@ -820,14 +845,14 @@ async function pruneCache() {
       const evictSet = new Set(evict);
       survivingKeys = survivingKeys.filter((k) => !evictSet.has(k));
     }
-    await pruneOrphanedTitleMeta(all, survivingKeys);
+    await pruneOrphanedTitleMeta([...summaries.keys()], survivingKeys);
   } catch (e) { /* best effort */ }
 }
 
 // Removes title metadata whose cache group no longer exists.
-async function pruneOrphanedTitleMeta(all, survivingCacheKeys) {
+async function pruneOrphanedTitleMeta(allKeys, survivingCacheKeys) {
   const alive = new Set(survivingCacheKeys.map(cacheGroupOfKey));
-  const orphaned = Object.keys(all)
+  const orphaned = allKeys
     .filter((k) => k.startsWith(TITLE_META_PREFIX) && !alive.has(k.slice(TITLE_META_PREFIX.length)));
   if (orphaned.length) await api.storage.local.remove(orphaned);
 }
@@ -835,10 +860,10 @@ async function pruneOrphanedTitleMeta(all, survivingCacheKeys) {
 // Evicts the `count` oldest cache entries; used when a write fails.
 async function evictOldestEntries(count) {
   try {
-    const all = await api.storage.local.get(null);
-    const entries = Object.keys(all)
+    const summaries = await cacheSummaries();
+    const entries = [...summaries.keys()]
       .filter((k) => k.startsWith(MS.CACHE_PREFIX))
-      .map((k) => ({ key: k, savedAt: (all[k] && all[k].savedAt) || 0 }))
+      .map((k) => ({ key: k, savedAt: summaries.get(k).savedAt }))
       .sort((a, b) => a.savedAt - b.savedAt);
     if (!entries.length) return false;
     await api.storage.local.remove(entries.slice(0, Math.min(count, entries.length)).map((e) => e.key));
@@ -869,9 +894,90 @@ function approxCacheBytes(key, value) {
   try { return new Blob([key + JSON.stringify(value)]).size; } catch (e) { return 0; }
 }
 
+// ---------------------------------------------------------------------------
+// P-1 / P-8: cache summaries. Instead of reading every cached episode with
+// storage.local.get(null) and re-serializing it on each cache listing or
+// prune, each 'ms:' / title-meta key is summarized once (size, age, line
+// count, schema) and kept current from storage.onChanged. The listing built
+// from it is identical to buildCacheIndex(all).
+// ---------------------------------------------------------------------------
+const cacheMemo = { summaries: null, loading: null, pending: null, index: null };
+
+function isCacheSummaryKey(key) {
+  return key.startsWith(MS.CACHE_PREFIX) || key.startsWith(TITLE_META_PREFIX);
+}
+
+function summarizeCacheEntry(key, value) {
+  if (key.startsWith(TITLE_META_PREFIX)) {
+    const meta = value || {};
+    return {
+      meta: true,
+      seriesTitle: meta.seriesTitle || null,
+      episodeTitle: meta.episodeTitle || null,
+      seasonNumber: typeof meta.seasonNumber === 'number' ? meta.seasonNumber : null
+    };
+  }
+  return {
+    meta: false,
+    v: value ? value.v : undefined,
+    savedAt: (value && value.savedAt) || 0,
+    bytes: approxCacheBytes(key, value),
+    translations: Array.isArray(value && value.translations) ? value.translations.length : null,
+    annotations: Array.isArray(value && value.annotations) ? value.annotations.length : null
+  };
+}
+
+function summarizeAll(all) {
+  const map = new Map();
+  for (const key of Object.keys(all)) {
+    if (isCacheSummaryKey(key)) map.set(key, summarizeCacheEntry(key, all[key]));
+  }
+  return map;
+}
+
+function applyCacheChanges(map, changes) {
+  for (const key of Object.keys(changes)) {
+    if (!isCacheSummaryKey(key)) continue;
+    const change = changes[key] || {};
+    if (change.newValue === undefined) map.delete(key);
+    else map.set(key, summarizeCacheEntry(key, change.newValue));
+  }
+}
+
+/** The per-key summaries, read from storage once per worker lifetime. */
+function cacheSummaries() {
+  if (cacheMemo.summaries) return Promise.resolve(cacheMemo.summaries);
+  if (!cacheMemo.loading) {
+    cacheMemo.pending = [];
+    cacheMemo.loading = api.storage.local.get(null).then((all) => {
+      const map = summarizeAll(all);
+      // Changes that landed while the snapshot was read win: each carries the final value.
+      for (const changes of cacheMemo.pending || []) applyCacheChanges(map, changes);
+      cacheMemo.summaries = map;
+      return map;
+    }).finally(() => {
+      cacheMemo.loading = null;
+      cacheMemo.pending = null;
+    });
+  }
+  return cacheMemo.loading;
+}
+
+// Called from the single storage.onChanged listener above.
+function onCacheStorageChanged(changes) {
+  if (!Object.keys(changes).some(isCacheSummaryKey)) return;
+  cacheMemo.index = null;
+  if (cacheMemo.summaries) applyCacheChanges(cacheMemo.summaries, changes);
+  else if (cacheMemo.pending) cacheMemo.pending.push(changes);
+}
+
 // One row per movieId:targetLang:sourceLang, merging the translation entry
 // with its glossary and annotation entries and its title metadata.
 function buildCacheIndex(all) {
+  return buildCacheIndexFromSummaries(summarizeAll(all));
+}
+
+function buildCacheIndexFromSummaries(summaries) {
   const groups = {};
   function groupFor(rest) {
     if (!groups[rest]) {
@@ -884,27 +990,24 @@ function buildCacheIndex(all) {
     }
     return groups[rest];
   }
-  for (const key of Object.keys(all)) {
-    if (key.startsWith(TITLE_META_PREFIX)) {
+  for (const [key, s] of summaries) {
+    if (s.meta) {
       const g = groupFor(key.slice(TITLE_META_PREFIX.length));
-      const meta = all[key] || {};
-      g.seriesTitle = meta.seriesTitle || null;
-      g.episodeTitle = meta.episodeTitle || null;
-      g.seasonNumber = typeof meta.seasonNumber === 'number' ? meta.seasonNumber : null;
+      g.seriesTitle = s.seriesTitle;
+      g.episodeTitle = s.episodeTitle;
+      g.seasonNumber = s.seasonNumber;
       continue;
     }
-    if (!key.startsWith(MS.CACHE_PREFIX)) continue;
-    const value = all[key];
     const g = groupFor(cacheGroupOfKey(key));
-    g.bytes += approxCacheBytes(key, value);
-    g.savedAt = Math.max(g.savedAt, (value && value.savedAt) || 0);
+    g.bytes += s.bytes;
+    g.savedAt = Math.max(g.savedAt, s.savedAt);
     if (key.startsWith(MS.GLOSSARY_PREFIX)) continue;
     if (key.startsWith(MS.ANNOTATE_PREFIX)) {
-      if (!g.hasTranslation && Array.isArray(value && value.annotations)) g.lineCount = value.annotations.length;
+      if (!g.hasTranslation && s.annotations != null) g.lineCount = s.annotations;
       continue;
     }
     g.hasTranslation = true;
-    g.lineCount = Array.isArray(value && value.translations) ? value.translations.length : 0;
+    g.lineCount = s.translations != null ? s.translations : 0;
   }
   return Object.values(groups)
     .filter((g) => g.bytes > 0 || g.lineCount > 0)
@@ -917,7 +1020,11 @@ function buildCacheIndex(all) {
 
 async function syncCacheIndex() {
   try {
-    return buildCacheIndex(await api.storage.local.get(null));
+    if (cacheMemo.index) return cacheMemo.index.map((row) => Object.assign({}, row));
+    const index = buildCacheIndexFromSummaries(await cacheSummaries());
+    // A change during the build already cleared the memo; don't resurrect it.
+    if (cacheMemo.summaries) cacheMemo.index = index;
+    return index.map((row) => Object.assign({}, row));
   } catch (e) {
     return [];
   }
@@ -928,8 +1035,7 @@ async function syncCacheIndex() {
 async function applyCacheDeleteRequest(req) {
   if (!req) return;
   if (req.clearAll) {
-    const all = await api.storage.local.get(null);
-    const keys = Object.keys(all).filter((k) => k.startsWith(MS.CACHE_PREFIX) || k.startsWith(TITLE_META_PREFIX));
+    const keys = [...(await cacheSummaries()).keys()];
     if (keys.length) await api.storage.local.remove(keys);
     return;
   }
@@ -959,7 +1065,7 @@ async function readHostedSnapshot(engine) {
     try {
       const cached = await MSHostedLLM.getCachedQuota();
       quota = cached.quota || null;
-      if (engine && engine.active === 'hosted' && quota && (Date.now() - cached.updatedAt) > MSHostedLLM.QUOTA_STALE_MS) {
+      if (engine && engine.active === 'hosted' && engine.ready && quota && (Date.now() - cached.updatedAt) > MSHostedLLM.QUOTA_STALE_MS) {
         MSHostedLLM.getQuota().catch(() => {});
       }
     } catch (e) { /* best effort */ }
@@ -1037,6 +1143,7 @@ async function engineGet() {
     engineKind: config.engine,
     hasKeys: hasKeys,
     cloudConsent: Object.assign({}, config.cloudConsent),
+    hostedConsent: config.hostedConsent || null,
     onboardingCompleted: config.onboardingCompleted,
     engine: engine,
     engineReady: !!(engine && engine.active),
@@ -1045,19 +1152,38 @@ async function engineGet() {
   };
 }
 
-async function engineUseHosted() {
+async function engineUseHosted(msg) {
   const saved = await MSConfig.updateConfig((c) => {
     c.engine = 'hosted';
+    if (msg && msg.consentAccepted === true) MSConfig.recordHostedConsent(c);
   });
   const engine = MSTranslator.engineStatus(saved, await MSConfig.loadSecrets());
   rememberEngine(engine);
   broadcastEngineChanged(engine);
   const { quota, hostedUsage } = await readHostedSnapshot(engine);
-  return { ok: true, engine: engine, engineReady: true, quota: quota, hostedUsage: hostedUsage };
+  return { ok: true, engine: engine, engineReady: !!engine.ready, quota: quota, hostedUsage: hostedUsage };
 }
+
+// H-3: the options page's 「同意並啟用」. Records consent without changing
+// which engine is selected.
+async function hostedConsent() {
+  const saved = await MSConfig.updateConfig((c) => { MSConfig.recordHostedConsent(c); });
+  const engine = MSTranslator.engineStatus(saved, await MSConfig.loadSecrets());
+  rememberEngine(engine);
+  broadcastEngineChanged(engine);
+  return { ok: true, engine: engine, hostedConsent: saved.hostedConsent };
+}
+
+async function hostedConsented() {
+  return MSConfig.hasHostedConsent(await MSConfig.loadConfig());
+}
+
+const CONSENT_REQUIRED = { ok: false, error: 'consent-required', detail: '使用免費內建 AI 前，請先同意資料使用說明。' };
 
 async function hostedRegisterSignals(msg) {
   if (typeof MSHostedLLM === 'undefined') return { ok: false, error: 'native-unavailable' };
+  // H-3: no registration (device id + IP reach the server) before consent.
+  if (!(await hostedConsented())) return { ok: true, upgraded: false, quota: null, consentRequired: true };
   try {
     const res = await MSHostedLLM.saveDeviceSignals(msg && msg.signals);
     return { ok: true, upgraded: !!res.upgraded, quota: res.quota || null };
@@ -1070,6 +1196,7 @@ async function hostedRegisterSignals(msg) {
 
 async function hostedRefreshQuota() {
   if (typeof MSHostedLLM === 'undefined') return { ok: false, error: 'native-unavailable' };
+  if (!(await hostedConsented())) return CONSENT_REQUIRED;
   try {
     const quota = await MSHostedLLM.getQuota();
     return { ok: true, quota: quota };
@@ -1080,6 +1207,7 @@ async function hostedRefreshQuota() {
 
 async function hostedTest(msg) {
   if (typeof MSHostedLLM === 'undefined') return { ok: false, error: 'native-unavailable' };
+  if (!(await hostedConsented())) return CONSENT_REQUIRED;
   try {
     const res = await MSHostedLLM.testEngine((msg && msg.targetLang) || 'zh-TW');
     return { ok: true, latencyMs: res.latencyMs, sample: res.sample, model: res.model, quota: res.quota };
@@ -1307,7 +1435,8 @@ function fromExtensionPage(sender) {
 
 const PAGE_HANDLERS = {
   'engine-get': () => engineGet(),
-  'engine-use-hosted': () => engineUseHosted(),
+  'engine-use-hosted': (msg) => engineUseHosted(msg),
+  'hosted-consent': () => hostedConsent(),
   'engine-test-and-save': (msg) => engineTestAndSave(msg),
   'engine-remove-key': (msg) => engineRemoveKey(msg),
   'engine-list-models': (msg) => engineListModels(msg),
@@ -1371,9 +1500,9 @@ globalThis.__multisubBackgroundReady = true;
 // For unit tests that load this file in a vm with a fake `chrome`.
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    normalizeCode, buildCacheIndex, cacheGroupOfKey, sanitizeAnnotations, optionsURL,
+    normalizeCode, buildCacheIndex, syncCacheIndex, pruneCache, cacheGroupOfKey, sanitizeAnnotations, optionsURL,
     pingNative, setPrefs, engineGet, engineUseHosted, engineTestAndSave, engineRemoveKey, engineListModels,
-    hostedRegisterSignals, hostedRefreshQuota, hostedTest, hostedUsageGet,
+    hostedRegisterSignals, hostedRefreshQuota, hostedTest, hostedUsageGet, hostedConsent,
     stylesSave, applyCacheDeleteRequest, organizeVocab, openOptions, fromExtensionPage
   };
 }

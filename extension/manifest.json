@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MultiSub",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Netflix 雙語字幕：內建免費 AI 翻譯與生字標註、疊上官方字幕、一鍵整理生詞本。",
   "icons": {
     "16": "icons/icon-16.png",

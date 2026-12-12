@@ -387,6 +387,22 @@ input[type="search"] {
 }
 #hostedTestResult { margin-top: 12px; }
 
+.hosted-consent {
+  margin: 0 0 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--hover);
+}
+.hosted-consent-title { margin: 0 0 6px; font-weight: 600; }
+.hosted-consent-list {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--text-dim);
+  line-height: 1.6;
+}
+
 /* --- Collapsible Drawers (<details>) --------------------------------- */
 .advanced-drawer {
   margin-top: 18px;

@@ -195,6 +195,13 @@ function renderQuotaChip() {
 
   banner.hidden = true;
 
+  if (isHosted && eng.needsConsent) {
+    chip.hidden = false;
+    chip.className = 'engine-chip byok';
+    chipText.textContent = '免費 AI · 尚未啟用（請到設定頁同意）';
+    return;
+  }
+
   if (isHosted) {
     chip.hidden = false;
     chip.className = 'engine-chip';
@@ -311,6 +318,8 @@ function renderStatus() {
     case 'error':
       if (st.errorCode === 'quota-exceeded') {
         setStatus('今日免費 AI 額度已用完', '');
+      } else if (st.errorCode === 'consent-required') {
+        setStatus('使用免費 AI 前請先同意', 'err', { label: '前往設定', run: () => openOptionsAndClose('general') });
       } else if (st.errorCode === 'engine-not-ready') {
         setStatus('尚未設定自備 AI 引擎', 'err', { label: '前往設定', run: () => openOptionsAndClose('general') });
       } else {
@@ -640,6 +649,7 @@ function organizeVocabErrorText(code, detail) {
     case 'native-unavailable': return MS.errorText(code);
     case 'quota-exceeded': return MS.errorText(code);
     case 'engine-not-ready': return '還沒設定 AI 引擎。請先到設定頁設定好後' + again;
+    case 'consent-required': return '使用免費 AI 前請先到設定頁同意，之後' + again;
     case 'auth-failed':
     case 'rate-limited':
     case 'network':

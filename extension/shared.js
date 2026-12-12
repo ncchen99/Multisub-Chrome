@@ -154,6 +154,7 @@
   const ERROR_TEXT = Object.freeze({
     'native-unavailable': '連不到 MultiSub 背景程式，請重新整理頁面再試一次',
     'engine-not-ready': '還沒設定 AI 引擎，點 Chrome 工具列的 MultiSub 圖示，到 MultiSub 設定頁設定',
+    'consent-required': '使用免費內建 AI 前需要你的同意：點 Chrome 工具列的 MultiSub 圖示，到設定頁按「同意並啟用」',
     'model-not-ready': '這個 AI 引擎還不能用，請到 MultiSub 設定頁檢查設定',
     'auth-failed': 'API Key 無效或已過期，請到 MultiSub 設定頁重新貼上',
     'quota-exceeded': '今日免費 AI 額度已用完（每日 6 集劇集或 3 部電影），明天會自動重置，或到設定填入自己的 API Key 繼續使用',
@@ -164,7 +165,7 @@
 
   // Errors that cannot be recovered by retrying other chunks in the same job.
   const FATAL_CODES = Object.freeze([
-    'auth-failed', 'engine-not-ready', 'model-not-ready', 'native-unavailable', 'quota-exceeded'
+    'auth-failed', 'engine-not-ready', 'consent-required', 'model-not-ready', 'native-unavailable', 'quota-exceeded'
   ]);
 
   const HOSTED_API_BASE = 'https://multisub-api.ncchen99.workers.dev';

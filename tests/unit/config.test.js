@@ -43,6 +43,16 @@ test('baseURLProblem accepts ordinary API addresses', () => {
   }
 });
 
+test('L-3: plain http only for loopback; remote servers need https', () => {
+  for (const ok of ['http://localhost:11434/v1', 'http://LOCALHOST/v1', 'http://127.0.0.1:1234/v1', 'http://127.1.2.3/v1', 'http://[::1]:8080/v1', 'https://192.168.1.5/v1']) {
+    assert.equal(Config.baseURLProblem(ok), null, ok);
+  }
+  for (const bad of ['http://api.example.com/v1', 'http://192.168.1.5:11434/v1', 'http://localhost.evil.com/v1', 'http://10.0.0.1/v1', 'http://128.0.0.1/v1']) {
+    const p = Config.baseURLProblem(bad);
+    assert.ok(p && p.includes('https://'), bad + ' -> ' + p);
+  }
+});
+
 test('baseURLProblem rejects invalid schemes with the scheme message', () => {
   for (const bad of ['ftp://api.example.com', 'api.example.com/v1', 'ws://localhost:1234', '', 'javascript://x']) {
     const p = Config.baseURLProblem(bad);
@@ -151,8 +161,17 @@ test('resolvedEngine: hosted default, auto fallback, explicit cloud requires BYO
   const fresh = Config.resolvedEngine(Config.defaultConfig(), {});
   assert.equal(fresh.kind, 'hosted');
   assert.equal(fresh.active, 'hosted');
-  assert.equal(fresh.ready, true);
+  // H-3: hosted is the default but not ready until the user consents.
+  assert.equal(fresh.ready, false);
+  assert.equal(fresh.needsConsent, true);
   assert.equal(fresh.label, 'MultiSub 免費 AI');
+  const consented = Config.recordHostedConsent(Config.defaultConfig(), 123);
+  assert.equal(Config.hasHostedConsent(consented), true);
+  assert.equal(Config.resolvedEngine(consented, {}).ready, true);
+  assert.equal(Config.resolvedEngine(consented, {}).needsConsent, false);
+  assert.equal(Config.normalizeConfig({ hostedConsent: 123 }).hostedConsent, 123);
+  assert.equal(Config.normalizeConfig({ hostedConsent: 'yes' }).hostedConsent, null);
+  assert.equal(Config.normalizeConfig({}).hostedConsent, null);
 
   // 'auto' with no BYOK falls back to hosted; with valid BYOK uses cloud
   const autoNoByok = Config.resolvedEngine({ engine: 'auto' }, {});
