@@ -1,0 +1,504 @@
+// Port of MultiSub/Shared/Config.swift for Chrome: the settings object
+// (`config` in chrome.storage.local) shared by the service worker, the popup
+// and the options page, plus the API keys (`secrets`, a separate key that is
+// never sent to content scripts).
+//
+// The storage area is injectable (setStorage / createStore) so Node tests
+// can run against an in-memory fake with the same get/set/remove promise API
+// as chrome.storage.local.
+//
+// globalThis.MSConfig + module.exports.
+(function (root) {
+  'use strict';
+
+  const CONFIG_KEY = 'config';
+  const SECRETS_KEY = 'secrets';
+
+  const PROVIDER_IDS = Object.freeze(['anthropic', 'openai', 'openrouter', 'gemini', 'custom']);
+  // Mirrors CloudProvider.defaultModel (cloud-llm.js holds the full
+  // metadata); kept here so config.js has no load-order dependency.
+  const DEFAULT_MODELS = Object.freeze({
+    anthropic: 'claude-haiku-5-5',
+    openai: 'gpt-6-luna',
+    openrouter: 'anthropic/claude-haiku-5.5',
+    gemini: 'gemini-3.1-flash-lite',
+    custom: ''
+  });
+
+  // ---------------------------------------------------------------------------
+  // SubtitleStyle
+  // ---------------------------------------------------------------------------
+  const SubtitleStyle = Object.freeze({
+    defaultTextColor: '#ffffff',
+    defaultBackgroundColor: '#000000',
+    defaultBackgroundOpacity: 0.5,
+    defaultOutlineEnabled: true,
+    defaultOutlineColor: '#000000',
+    defaultFontFamily: '"Netflix Sans", "Helvetica Neue", "Segoe UI", "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif',
+    defaultLineHeight: 1.35,
+    defaultBoldEnabled: false
+  });
+
+  // Font options offered on the styles page (stored verbatim as CSS).
+  const FONT_OPTIONS = Object.freeze([
+    { id: 'netflix', label: '預設 Netflix Sans', value: SubtitleStyle.defaultFontFamily },
+    { id: 'system', label: '系統預設', value: 'system-ui, -apple-system, "Segoe UI", "PingFang TC", "Microsoft JhengHei", sans-serif' },
+    { id: 'serif', label: '襯線體', value: 'Georgia, "Noto Serif TC", "PMingLiU", serif' }
+  ]);
+
+  function defaultStyles() {
+    return {
+      textColor: SubtitleStyle.defaultTextColor,
+      backgroundColor: SubtitleStyle.defaultBackgroundColor,
+      backgroundOpacity: SubtitleStyle.defaultBackgroundOpacity,
+      outlineEnabled: SubtitleStyle.defaultOutlineEnabled,
+      outlineColor: SubtitleStyle.defaultOutlineColor,
+      fontFamily: SubtitleStyle.defaultFontFamily,
+      lineHeight: SubtitleStyle.defaultLineHeight,
+      boldEnabled: SubtitleStyle.defaultBoldEnabled
+    };
+  }
+
+  // Like SubtitleStyle.init(from:): each missing (or wrongly typed) field
+  // falls back to its default on its own.
+  function normalizeStyles(raw) {
+    const d = defaultStyles();
+    const s = raw && typeof raw === 'object' ? raw : {};
+    const str = (v, def) => (typeof v === 'string' ? v : def);
+    const num = (v, def) => (typeof v === 'number' && Number.isFinite(v) ? v : def);
+    const bool = (v, def) => (typeof v === 'boolean' ? v : def);
+    return {
+      textColor: str(s.textColor, d.textColor),
+      backgroundColor: str(s.backgroundColor, d.backgroundColor),
+      backgroundOpacity: num(s.backgroundOpacity, d.backgroundOpacity),
+      outlineEnabled: bool(s.outlineEnabled, d.outlineEnabled),
+      outlineColor: str(s.outlineColor, d.outlineColor),
+      fontFamily: str(s.fontFamily, d.fontFamily),
+      lineHeight: num(s.lineHeight, d.lineHeight),
+      boldEnabled: bool(s.boldEnabled, d.boldEnabled)
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // CloudSettings
+  // ---------------------------------------------------------------------------
+
+  // Foundation's CharacterSet.whitespacesAndNewlines and .controlCharacters.
+  const WS_NL = '\\p{Zs}\\t\\n\\u000B\\f\\r\\u0085\\u2028\\u2029';
+  const TRIM_RE = new RegExp('^[' + WS_NL + ']+|[' + WS_NL + ']+$', 'gu');
+  const UNSAFE_RE = new RegExp('[' + WS_NL + '\\p{Cc}\\p{Cf}]', 'u');
+
+  /** String.trimmingCharacters(in: .whitespacesAndNewlines). */
+  function trimWS(s) {
+    return String(s == null ? '' : s).replace(TRIM_RE, '');
+  }
+
+  function normalizeProvider(p) {
+    return PROVIDER_IDS.includes(p) ? p : 'anthropic';
+  }
+
+  function defaultCloud() {
+    return { provider: 'anthropic', model: '', baseURL: '' };
+  }
+
+  // An unknown provider (written by a newer build) falls back to the default.
+  function normalizeCloud(raw) {
+    const c = raw && typeof raw === 'object' ? raw : {};
+    return {
+      provider: normalizeProvider(c.provider),
+      model: typeof c.model === 'string' ? c.model : '',
+      baseURL: typeof c.baseURL === 'string' ? c.baseURL : ''
+    };
+  }
+
+  /** The model actually requested: the setting, else the provider default. */
+  function resolvedModel(cloud) {
+    const c = normalizeCloud(cloud);
+    const trimmed = trimWS(c.model);
+    return trimmed || DEFAULT_MODELS[c.provider] || '';
+  }
+
+  // RFC 3986 characters URLComponents(string:) accepts unescaped.
+  const URL_ALLOWED = /^[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]*$/;
+
+  // A small URLComponents(string:) for the parts normalizedBaseURL needs.
+  // Returns null for anything URLComponents would reject.
+  function parseURLComponents(str) {
+    if (!URL_ALLOWED.test(str)) return null;
+    if (/%(?![0-9A-Fa-f]{2})/.test(str)) return null;
+    const m = /^([A-Za-z][A-Za-z0-9+.-]*):(.*)$/s.exec(str);
+    if (!m) return null;
+    const scheme = m[1];
+    let rest = m[2];
+    const out = { scheme: scheme, host: null, port: null, path: '' };
+    const hashAt = rest.indexOf('#');
+    if (hashAt >= 0) rest = rest.slice(0, hashAt);
+    const qAt = rest.indexOf('?');
+    if (qAt >= 0) rest = rest.slice(0, qAt);
+    if (!rest.startsWith('//')) {
+      out.path = rest;
+      return out;
+    }
+    rest = rest.slice(2);
+    const slash = rest.indexOf('/');
+    let authority = slash >= 0 ? rest.slice(0, slash) : rest;
+    out.path = slash >= 0 ? rest.slice(slash) : '';
+    const at = authority.lastIndexOf('@');
+    if (at >= 0) authority = authority.slice(at + 1);
+    let host;
+    let portStr = null;
+    if (authority.startsWith('[')) {
+      const close = authority.indexOf(']');
+      if (close < 0) return null;
+      host = authority.slice(0, close + 1);
+      const after = authority.slice(close + 1);
+      if (after) {
+        if (after[0] !== ':') return null;
+        portStr = after.slice(1);
+      }
+    } else {
+      const colon = authority.indexOf(':');
+      if (colon >= 0) {
+        host = authority.slice(0, colon);
+        portStr = authority.slice(colon + 1);
+      } else {
+        host = authority;
+      }
+      if (/[[\]]/.test(host)) return null;
+    }
+    if (portStr != null && portStr !== '') {
+      if (!/^[0-9]+$/.test(portStr)) return null;
+      out.port = parseInt(portStr, 10);
+    }
+    out.host = host;
+    return out;
+  }
+
+  /**
+   * A custom server's address the way consent compares it: scheme and host
+   * lowercased, the port only when it isn't the scheme's default, the path
+   * without trailing slashes, no credentials, query or fragment. null unless
+   * it's an http(s) URL with a host.
+   */
+  function normalizedBaseURL(raw) {
+    const trimmed = trimWS(raw);
+    const c = parseURLComponents(trimmed);
+    if (!c) return null;
+    const scheme = c.scheme.toLowerCase();
+    if (scheme !== 'http' && scheme !== 'https') return null;
+    const host = c.host == null ? '' : c.host.toLowerCase();
+    if (!host) return null;
+    let normalized = scheme + '://' + host;
+    if (c.port != null && c.port !== (scheme === 'https' ? 443 : 80)) normalized += ':' + c.port;
+    let path = c.path;
+    while (path.endsWith('/')) path = path.slice(0, -1);
+    return normalized + path;
+  }
+
+  const MSG_SCHEME = 'API 網址格式不正確，請以 http:// 或 https:// 開頭。';
+  const MSG_FORMAT = 'API 網址格式不正確。主機名稱請用英文字母、數字、點或連字號，網址裡不要有帳號密碼（@）、反斜線或空白。';
+
+  const isAsciiDigit = (ch) => ch >= '0' && ch <= '9';
+  const isAsciiLetter = (ch) => (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+  const isAsciiHex = (ch) => isAsciiDigit(ch) || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+  const allChars = (s, pred) => Array.from(s).every(pred);
+
+  // WHATWG's "ends in a number".
+  function endsInNumber(host) {
+    const labels = host.split('.');
+    if (labels.length > 1 && labels[labels.length - 1] === '') labels.pop();
+    const last = (labels[labels.length - 1] || '').toLowerCase();
+    if (!last) return false;
+    if (allChars(last, isAsciiDigit)) return true;
+    return last.startsWith('0x') && allChars(last.slice(2), isAsciiHex);
+  }
+
+  function isDottedDecimalIPv4(host) {
+    const parts = host.split('.');
+    return parts.length === 4 && parts.every((part) => {
+      if (part.length < 1 || part.length > 3 || !allChars(part, isAsciiDigit)) return false;
+      if (part !== '0' && part.startsWith('0')) return false;
+      return parseInt(part, 10) <= 255;
+    });
+  }
+
+  function isPlainAuthority(authority) {
+    let host;
+    let port = '';
+    if (authority.startsWith('[')) {
+      const close = authority.indexOf(']');
+      if (close < 0) return false;
+      host = authority.slice(1, close);
+      const rest = authority.slice(close + 1);
+      if (rest) {
+        if (rest[0] !== ':') return false;
+        port = rest.slice(1);
+      }
+      if (!host || !allChars(host, (ch) => isAsciiHex(ch) || ch === ':' || ch === '.')) return false;
+    } else {
+      const colon = authority.indexOf(':');
+      if (colon >= 0) {
+        host = authority.slice(0, colon);
+        port = authority.slice(colon + 1);
+      } else {
+        host = authority;
+      }
+      if (!host ||
+          !allChars(host, (ch) => isAsciiLetter(ch) || isAsciiDigit(ch) || '-._'.includes(ch)) ||
+          !(!endsInNumber(host) || isDottedDecimalIPv4(host))) {
+        return false;
+      }
+    }
+    if (!allChars(port, isAsciiDigit)) return false;
+    return port === '' || parseInt(port, 10) <= 65535;
+  }
+
+  /**
+   * Why `raw` can't be a custom server's address, as the message to show,
+   * or null when it can. See Config.swift for the rationale: the address
+   * must name the same server for every URL parser and every reader.
+   */
+  function baseURLProblem(raw) {
+    const trimmed = trimWS(raw);
+    const schemeEnd = trimmed.indexOf('://');
+    if (schemeEnd < 0 || !['http', 'https'].includes(trimmed.slice(0, schemeEnd).toLowerCase())) {
+      return MSG_SCHEME;
+    }
+    const afterScheme = trimmed.slice(schemeEnd + 3);
+    let authority = '';
+    for (const ch of afterScheme) {
+      if ('/?#'.includes(ch)) break;
+      authority += ch;
+    }
+    if (trimmed.includes('\\') || UNSAFE_RE.test(trimmed) || !isPlainAuthority(authority) ||
+        normalizedBaseURL(trimmed) == null) {
+      return MSG_FORMAT;
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // SharedPrefs
+  // ---------------------------------------------------------------------------
+  const SharedPrefs = Object.freeze({
+    defaultMode: 'netflix',
+    defaultAnnotateLevel: 'B1'
+  });
+
+  function normalizePrefs(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const out = { updatedAt: typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0 };
+    if (typeof raw.mode === 'string') out.mode = raw.mode;
+    if (typeof raw.targetLang === 'string') out.targetLang = raw.targetLang;
+    if (typeof raw.annotateLevel === 'string') out.annotateLevel = raw.annotateLevel;
+    return out;
+  }
+
+  // ---------------------------------------------------------------------------
+  // MultiSubConfig
+  // ---------------------------------------------------------------------------
+  const CUSTOM_CONSENT_PREFIX = 'custom:';
+
+  function defaultConfig() {
+    return {
+      styles: defaultStyles(),
+      // Chrome has no local model: "auto" and "cloud" both mean the cloud
+      // engine; kept for config-shape parity with the macOS app.
+      engine: 'auto',
+      cloud: defaultCloud(),
+      prefs: null,
+      onboardingCompleted: false,
+      cloudConsent: {}
+    };
+  }
+
+  /**
+   * The cloudConsent key for sending to `provider`: its id, or for custom
+   * the prefix plus normalizedBaseURL (null when that address is unusable).
+   */
+  function consentKey(provider, baseURL) {
+    if (provider !== 'custom') return provider;
+    const n = normalizedBaseURL(baseURL || '');
+    return n == null ? null : CUSTOM_CONSENT_PREFIX + n;
+  }
+
+  // hasCloudConsent(config, cloudSettings) or hasCloudConsent(config, provider, baseURL)
+  function hasCloudConsent(config, providerOrSettings, baseURL) {
+    let provider = providerOrSettings;
+    let base = baseURL;
+    if (providerOrSettings && typeof providerOrSettings === 'object') {
+      provider = providerOrSettings.provider;
+      base = providerOrSettings.baseURL;
+    }
+    const key = consentKey(provider, base || '');
+    if (key == null) return false;
+    const consent = (config && config.cloudConsent) || {};
+    return Object.prototype.hasOwnProperty.call(consent, key) && consent[key] != null;
+  }
+
+  /** Mutates and returns `config`. */
+  function recordCloudConsent(config, provider, baseURL, timestamp) {
+    const key = consentKey(provider, baseURL || '');
+    if (key == null) return config;
+    if (!config.cloudConsent || typeof config.cloudConsent !== 'object') config.cloudConsent = {};
+    config.cloudConsent[key] = typeof timestamp === 'number' ? timestamp : Date.now();
+    return config;
+  }
+
+  // Like MultiSubConfig.init(from:): every field decodes on its own, and the
+  // legacy plain "custom" consent moves to the saved custom address.
+  function normalizeConfig(raw) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    const out = defaultConfig();
+    out.styles = normalizeStyles(r.styles);
+    out.engine = ['auto', 'local', 'cloud'].includes(r.engine) ? r.engine : 'auto';
+    out.cloud = normalizeCloud(r.cloud);
+    out.prefs = normalizePrefs(r.prefs);
+    out.onboardingCompleted = typeof r.onboardingCompleted === 'boolean' ? r.onboardingCompleted : false;
+    const consent = {};
+    if (r.cloudConsent && typeof r.cloudConsent === 'object' && !Array.isArray(r.cloudConsent)) {
+      for (const k of Object.keys(r.cloudConsent)) {
+        const v = r.cloudConsent[k];
+        if (typeof v === 'number' && Number.isFinite(v)) consent[k] = v;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(consent, 'custom')) {
+      const legacy = consent.custom;
+      delete consent.custom;
+      const key = consentKey('custom', out.cloud.baseURL);
+      if (key != null && consent[key] == null) consent[key] = legacy;
+    }
+    out.cloudConsent = consent;
+    // Unknown extra keys (written by a newer build) are kept as they are.
+    for (const k of Object.keys(r)) {
+      if (!Object.prototype.hasOwnProperty.call(out, k)) out[k] = r[k];
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Storage
+  // ---------------------------------------------------------------------------
+  function defaultStorage() {
+    try {
+      if (root.chrome && root.chrome.storage && root.chrome.storage.local) return root.chrome.storage.local;
+    } catch (e) { /* no chrome */ }
+    return null;
+  }
+
+  function createStore(storageArea) {
+    let area = storageArea || null;
+    // Serializes read-modify-write cycles in this context (the stand-in for
+    // Config.swift's coordinated write).
+    let chain = Promise.resolve();
+    const storage = () => {
+      const a = area || defaultStorage();
+      if (!a) throw new Error('chrome.storage.local is not available');
+      return a;
+    };
+    function serial(fn) {
+      const run = chain.then(fn, fn);
+      chain = run.catch(() => {});
+      return run;
+    }
+
+    async function loadConfig() {
+      const got = await storage().get(CONFIG_KEY);
+      return normalizeConfig(got && got[CONFIG_KEY]);
+    }
+    async function saveConfig(config) {
+      const value = normalizeConfig(config);
+      await storage().set({ [CONFIG_KEY]: value });
+      return value;
+    }
+    /** Loads fresh, applies `mutate` (may return a new object), writes it back. */
+    function updateConfig(mutate) {
+      return serial(async () => {
+        const config = await loadConfig();
+        const ret = await mutate(config);
+        return saveConfig(ret && typeof ret === 'object' ? ret : config);
+      });
+    }
+
+    async function loadSecrets() {
+      const got = await storage().get(SECRETS_KEY);
+      const s = got && got[SECRETS_KEY];
+      const out = {};
+      if (s && typeof s === 'object') {
+        for (const k of Object.keys(s)) if (typeof s[k] === 'string' && s[k]) out[k] = s[k];
+      }
+      return out;
+    }
+    async function getSecret(provider) {
+      const s = await loadSecrets();
+      return Object.prototype.hasOwnProperty.call(s, provider) ? s[provider] : null;
+    }
+    async function hasSecret(provider) {
+      return !!(await getSecret(provider));
+    }
+    function saveSecret(provider, apiKey) {
+      return serial(async () => {
+        const s = await loadSecrets();
+        const key = trimWS(apiKey);
+        if (key) s[provider] = key; else delete s[provider];
+        await storage().set({ [SECRETS_KEY]: s });
+        return true;
+      });
+    }
+    function removeSecret(provider) {
+      return serial(async () => {
+        const s = await loadSecrets();
+        delete s[provider];
+        await storage().set({ [SECRETS_KEY]: s });
+        return true;
+      });
+    }
+
+    return {
+      setStorage(a) { area = a || null; },
+      loadConfig, saveConfig, updateConfig,
+      loadSecrets, getSecret, hasSecret, saveSecret, removeSecret
+    };
+  }
+
+  const defaultStore = createStore(null);
+
+  const MSConfig = {
+    CONFIG_KEY: CONFIG_KEY,
+    SECRETS_KEY: SECRETS_KEY,
+    PROVIDER_IDS: PROVIDER_IDS,
+    DEFAULT_MODELS: DEFAULT_MODELS,
+    SubtitleStyle: SubtitleStyle,
+    FONT_OPTIONS: FONT_OPTIONS,
+    SharedPrefs: SharedPrefs,
+    CUSTOM_CONSENT_PREFIX: CUSTOM_CONSENT_PREFIX,
+    defaultStyles: defaultStyles,
+    normalizeStyles: normalizeStyles,
+    defaultCloud: defaultCloud,
+    normalizeCloud: normalizeCloud,
+    normalizeProvider: normalizeProvider,
+    resolvedModel: resolvedModel,
+    normalizedBaseURL: normalizedBaseURL,
+    baseURLProblem: baseURLProblem,
+    trimWS: trimWS,
+    normalizePrefs: normalizePrefs,
+    defaultConfig: defaultConfig,
+    normalizeConfig: normalizeConfig,
+    consentKey: consentKey,
+    hasCloudConsent: hasCloudConsent,
+    recordCloudConsent: recordCloudConsent,
+    createStore: createStore,
+    setStorage: defaultStore.setStorage,
+    loadConfig: defaultStore.loadConfig,
+    saveConfig: defaultStore.saveConfig,
+    updateConfig: defaultStore.updateConfig,
+    loadSecrets: defaultStore.loadSecrets,
+    getSecret: defaultStore.getSecret,
+    hasSecret: defaultStore.hasSecret,
+    saveSecret: defaultStore.saveSecret,
+    removeSecret: defaultStore.removeSecret
+  };
+  Object.freeze(MSConfig);
+  root.MSConfig = MSConfig;
+  if (typeof module !== 'undefined' && module.exports) module.exports = MSConfig;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
