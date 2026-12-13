@@ -165,7 +165,7 @@ test('400 that looks like an auth or credit problem is not retried', async () =>
   await assert.rejects(client('anthropic', f).c.complete({ user: 'U' }), (e) => e.code === 'auth-failed');
   assert.equal(f.calls.length, 1);
   const g = scriptedFetch(fakeResponse(400, { error: { message: 'Your credit balance is too low' } }));
-  await assert.rejects(client('anthropic', g).c.complete({ user: 'U' }), (e) => e.code === 'rate-limited' && /額度不足/.test(e.message));
+  await assert.rejects(client('anthropic', g).c.complete({ user: 'U' }), (e) => e.code === 'provider-quota' && e.kind === 'quotaExhausted' && /額度不足/.test(e.message));
   assert.equal(g.calls.length, 1);
 });
 
@@ -209,7 +209,7 @@ test('429 and 529 give up after two retries with the right error', async () => {
 test('429 with a quota/credit message is not retried', async () => {
   const f = scriptedFetch(fakeResponse(429, { error: { message: 'You exceeded your current quota' } }));
   const { c, sleeps } = client('openai', f);
-  await assert.rejects(c.complete({ user: 'U' }), (e) => e.code === 'rate-limited' && /額度不足/.test(e.message));
+  await assert.rejects(c.complete({ user: 'U' }), (e) => e.code === 'provider-quota' && e.kind === 'quotaExhausted' && /額度不足/.test(e.message));
   assert.equal(f.calls.length, 1);
   assert.deepEqual(sleeps, []);
 });
@@ -289,8 +289,8 @@ test('classify maps statuses and messages to codes', () => {
     [401, 'x', 'auth-failed', 'authFailed'],
     [403, 'x', 'auth-failed', 'authFailed'],
     [400, 'API key not valid. Please pass a valid API key.', 'auth-failed', 'authFailed'],
-    [402, 'x', 'rate-limited', 'rateLimited'],
-    [400, 'insufficient_quota', 'rate-limited', 'rateLimited'],
+    [402, 'x', 'provider-quota', 'quotaExhausted'],
+    [400, 'insufficient_quota', 'provider-quota', 'quotaExhausted'],
     [429, 'x', 'rate-limited', 'rateLimited'],
     [404, 'model not found', 'provider-error', 'provider'],
     [529, 'x', 'provider-error', 'provider'],

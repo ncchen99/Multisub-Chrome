@@ -1,4 +1,4 @@
-// Real Chrome end-to-end suite for MultiSub for Chrome v1.1.2.
+// Real Chrome end-to-end suite for MultiSub for Chrome v1.1.3.
 //
 //   node tests/e2e/chrome-e2e.test.mjs
 //
@@ -49,7 +49,7 @@ const VOCAB_MOVIE_ID = 'e2e-vocab-1';
 const SERIES = 'MultiSub E2E';
 const EXPECTED_SUPPORT_URL = 'https://buymeacoffee.com/ncchen';
 const SHOTS = process.env.E2E_SHOTS || '';
-const VERSION = '1.1.2';
+const VERSION = '1.1.3';
 
 // ---------------------------------------------------------------------------
 // Environment discovery
@@ -720,12 +720,18 @@ test('MultiSub v' + VERSION + ' in real Chrome (consent dialog, hosted AI, setti
       // Click 測試連線 against live https://multisub-api.ncchen99.workers.dev/v1/test
       await options.click('#hostedTestBtn');
       const testRes = await options.waitFor(`(() => {
-        const box = $('hostedTestResult');
-        if (box.hidden || box.classList.contains('info')) return null;
-        return { cls: box.className, text: box.textContent };
+        const box = document.getElementById('toast');
+        if (box.hidden || box.dataset.kind === 'info') return null;
+        return { cls: box.dataset.kind, text: box.textContent.trim(), role: box.getAttribute('role') };
       })()`, { timeout: 45000, interval: 250, label: 'live hosted test result' });
-      assert.equal(testRes.cls, 'result-box ok', 'live /v1/test failed: ' + testRes.text);
-      const m = /回應時間 (\d+) ms，試譯：「([\s\S]+)」/.exec(testRes.text);
+      assert.equal(testRes.cls, 'ok', 'live /v1/test failed: ' + testRes.text);
+      assert.equal(testRes.role, 'status', 'result is a status toast');
+      await options.evaluate(`clearTimeout(toastState.timer)`);
+      await options.shot('04b-toast-test-ok', { width: 1280, height: 900 });
+      await options.shot('04c-toast-test-ok-dark', { width: 1280, height: 900, dark: true });
+      await options.evaluate(`armToast(1600)`);
+      await options.waitFor(`document.getElementById('toast').hidden || null`, { timeout: 6000, interval: 100, label: 'toast leaves on its own' });
+      const m = /^連線正常（(\d+) ms，試譯「([\s\S]+)」）$/.exec(testRes.text);
       assert.ok(m, 'latency + sample shown: ' + testRes.text);
       assert.match(m[2], CJK, 'hosted /v1/test returned Chinese');
       t.diagnostic('live hosted /v1/test: ' + m[1] + ' ms → 「' + m[2] + '」');
@@ -839,7 +845,10 @@ test('MultiSub v' + VERSION + ' in real Chrome (consent dialog, hosted AI, setti
 
       assert.match(about.linesText, /^[1-9]\d*(,\d+)* 句$/, 'hosted lines recorded: ' + about.linesText);
       assert.match(about.epsText, /^[1-9]\d*(,\d+)* 部$/, 'hosted episodes recorded: ' + about.epsText);
-      assert.match(about.costText, /US\$\d+\.\d{4}/, 'cost shown in USD: ' + about.costText);
+      // US$0 is right when the server answered from its shared cache (the
+      // sentence then says why); anything else keeps enough digits to read.
+      assert.match(about.costText, /^(US\$0（NT\$0）|(不到 )?US\$\d+\.\d{2,4}（.+）)$/, 'cost shown in USD: ' + about.costText);
+      if (about.costText.startsWith('US$0（')) assert.match(about.sentence, /共用結果|為 US\$0/, about.sentence);
       assert.match(about.sentence, /MultiSub 免費 AI 已為你處理了/, about.sentence);
       assert.equal(about.supportHref, EXPECTED_SUPPORT_URL);
       assert.equal(about.supportTarget, '_blank');
@@ -851,7 +860,7 @@ test('MultiSub v' + VERSION + ' in real Chrome (consent dialog, hosted AI, setti
     // -----------------------------------------------------------------------
     // c) Minimalist Popup: 3 modes + Free AI quota chip + prefs sync
     // -----------------------------------------------------------------------
-    await step('c) popup: flat layout, 3 modes, quota meter (green → red at 100%), no ready label, syncs with options', { needs: ['extension', 'hosted'] }, async () => {
+    await step('c) popup: flat layout, 3 modes, quota meter (graphite → amber → red at 100%), no ready label, syncs with options', { needs: ['extension', 'hosted'] }, async () => {
       const popup = current = await browser.openPage(browser.url('popup.html'), 'popup');
       await popup.evaluate(`document.body.style.width = '332px'`);
       await popup.waitFor(`!document.body.classList.contains('loading') && document.querySelectorAll('#modeSwitch [role=radio]').length === 3`, { label: 'popup ready' });
@@ -917,7 +926,7 @@ test('MultiSub v' + VERSION + ' in real Chrome (consent dialog, hosted AI, setti
           alert: !$('quotaExceededBanner').hidden };
       })()`);
       assert.deepEqual({ text: full.text, now: full.now, full: full.full, alert: full.alert }, { text: '已用 100%', now: '100', full: true, alert: false });
-      await popup.waitFor(`getComputedStyle($('quotaMeterFill')).backgroundColor === 'rgb(220, 38, 38)'`, { label: 'red at 100%' });
+      await popup.waitFor(`getComputedStyle($('quotaMeterFill')).backgroundColor === 'rgb(216, 31, 42)'`, { label: 'brand red at 100%' });
       await popup.shot('09-popup-quota-full', { width: 332, height: 520 });
       await popup.shot('09b-popup-quota-full-dark', { width: 332, height: 520, dark: true });
       await popup.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
@@ -934,7 +943,14 @@ test('MultiSub v' + VERSION + ' in real Chrome (consent dialog, hosted AI, setti
         return { text: $('quotaMeterText').textContent, full: $('quotaMeter').classList.contains('full'), alert: !$('quotaExceededBanner').hidden };
       })()`);
       assert.deepEqual(partial, { text: '已用 33%', full: false, alert: false });
-      await popup.waitFor(`getComputedStyle($('quotaMeterFill')).backgroundColor === 'rgb(22, 163, 74)'`, { label: 'green below 100%' });
+      await popup.waitFor(`getComputedStyle($('quotaMeterFill')).backgroundColor === 'rgb(87, 87, 95)'`, { label: 'graphite with room left' });
+      const low = await popup.evaluate(`(() => {
+        window.__pinQuota({ limit: 6, remaining: 2, used: 4 });
+        renderQuotaChip();
+        return { text: $('quotaMeterText').textContent, low: $('quotaMeter').classList.contains('low') };
+      })()`);
+      assert.deepEqual(low, { text: '已用 67%', low: true });
+      await popup.waitFor(`getComputedStyle($('quotaMeterFill')).backgroundColor === 'rgb(180, 83, 9)'`, { label: 'amber from two thirds' });
       await popup.shot('09c-popup-quota-partial', { width: 332, height: 520 });
       await popup.send('Emulation.setEmulatedMedia', { features: [] });
 
@@ -1033,12 +1049,12 @@ test('MultiSub v' + VERSION + ' in real Chrome (consent dialog, hosted AI, setti
       await options.click('#testAndSaveBtn');
 
       const result = await options.waitFor(`(() => {
-        const box = document.getElementById('testResult');
-        if (box.hidden || box.classList.contains('info')) return null;
-        return { cls: box.className, text: box.textContent };
+        const box = document.getElementById('toast');
+        if (box.hidden || box.dataset.kind === 'info') return null;
+        return { cls: box.dataset.kind, text: box.textContent.trim(), role: box.getAttribute('role') };
       })()`, { timeout: 90000, interval: 250, label: 'BYOK test result' });
-      assert.equal(result.cls, 'result-box ok', 'BYOK test failed: ' + result.text);
-      const m = /回應時間 (\d+) ms，試譯：「([\s\S]+)」/.exec(result.text);
+      assert.equal(result.cls, 'ok', 'BYOK test failed: ' + result.text);
+      const m = /^連線正常，已儲存（(\d+) ms，試譯「([\s\S]+)」）$/.exec(result.text);
       assert.ok(m, 'latency + sample shown: ' + result.text);
       assert.match(m[2], CJK, 'sample is a Chinese translation');
       t.diagnostic('BYOK engine test: ' + m[1] + ' ms → 「' + m[2] + '」');

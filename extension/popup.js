@@ -193,6 +193,7 @@ function renderQuotaChip() {
     bar.setAttribute('aria-valuenow', String(pct));
     bar.setAttribute('aria-valuetext', '已用 ' + pct + '%');
     meter.classList.toggle('full', pct >= 100);
+    meter.classList.toggle('low', pct >= 66 && pct < 100);
   }
   const refused = hosted && !!(view.status && view.status.errorCode === 'quota-exceeded');
   banner.hidden = !refused;
@@ -625,8 +626,9 @@ function organizeVocabErrorText(code, detail) {
     case 'quota-exceeded': return MS.errorText(code);
     case 'engine-not-ready': return '還沒設定 AI 引擎。請先到設定頁設定好後' + again;
     case 'consent-required': return '使用免費 AI 前請先到設定頁同意，之後' + again;
+    case 'rate-limited': return 'AI 請求太頻繁，等一分鐘再整理一次';
     case 'auth-failed':
-    case 'rate-limited':
+    case 'provider-quota':
     case 'network':
     case 'provider-error':
       return '整理失敗：' + MS.errorText(code);

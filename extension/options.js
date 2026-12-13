@@ -402,6 +402,7 @@ function renderQuotaCard() {
   bar.setAttribute('aria-valuetext', '已用 ' + pct + '%');
   fill.style.width = pct + '%';
   box.classList.toggle('full', pct >= 100);
+  box.classList.toggle('low', pct >= 66 && pct < 100);
   let reset = '';
   try {
     const t = q.resetAt ? new Date(q.resetAt) : null;
@@ -410,18 +411,46 @@ function renderQuotaCard() {
   $('quotaResetHint').textContent = reset;
 }
 
+// One-off results ("連線正常", "已改用內建 AI", errors) appear as a toast that
+// leaves on its own. Errors stay longer, and hovering keeps any toast up.
+// 'info' progress text is skipped: the busy button already says what's going on.
+const TOAST_MS = { ok: 3200, err: 7000, info: 3200 };
+const toastState = { timer: 0 };
+
+function hideToast() {
+  const el = $('toast');
+  clearTimeout(toastState.timer);
+  el.classList.remove('show');
+  toastState.timer = setTimeout(() => { el.hidden = true; }, 200);
+}
+
+function armToast(ms) {
+  clearTimeout(toastState.timer);
+  toastState.timer = setTimeout(hideToast, ms);
+}
+
+function showToast(kind, text) {
+  const el = $('toast');
+  clearTimeout(toastState.timer);
+  el.dataset.kind = kind;
+  el.className = 'toast ' + kind;
+  $('toastIconUse').setAttribute('href', 'icons/lucide-sprite.svg#' + (kind === 'err' ? 'circle-alert' : 'check'));
+  $('toastText').textContent = text;
+  el.hidden = false;
+  void el.offsetWidth;
+  el.classList.add('show');
+  armToast(TOAST_MS[kind] || TOAST_MS.ok);
+}
+
 function showHostedTestResult(cls, text) {
-  const box = $('hostedTestResult');
-  box.className = 'result-box ' + cls;
-  box.textContent = text;
-  box.hidden = false;
+  if (cls === 'info') return;
+  showToast(cls, text);
 }
 
 async function onHostedTest() {
   const btn = $('hostedTestBtn');
   btn.disabled = true;
   btn.textContent = '測試中…';
-  showHostedTestResult('info', '連線中…');
   try {
     const res = await send({ type: 'hosted-test', targetLang: state.settings.targetLang || 'zh-TW' });
     if (!res || !res.ok) {
@@ -433,7 +462,7 @@ async function onHostedTest() {
       state.quota = res.quota;
       renderQuotaCard();
     }
-    showHostedTestResult('ok', '連線正常（回應時間 ' + res.latencyMs + ' ms，試譯：「' + res.sample + '」）');
+    showHostedTestResult('ok', '連線正常（' + res.latencyMs + ' ms，試譯「' + res.sample + '」）');
   } finally {
     btn.disabled = false;
     btn.textContent = '測試連線';
@@ -600,10 +629,8 @@ function updateConsentUI() {
 }
 
 function showTestResult(cls, text) {
-  const box = $('testResult');
-  box.className = 'result-box ' + cls;
-  box.textContent = text;
-  box.hidden = false;
+  if (cls === 'info' && /^正在/.test(text)) return;
+  showToast(cls, text);
 }
 
 async function ensureCustomOriginPermission(baseURL) {
@@ -678,7 +705,7 @@ async function onTestAndSave() {
       return;
     }
     $('aiApiKey').value = '';
-    showTestResult('ok', '測試通過，已儲存（回應時間 ' + res.latencyMs + ' ms，試譯：「' + res.sample + '」）');
+    showTestResult('ok', '連線正常，已儲存（' + res.latencyMs + ' ms，試譯「' + res.sample + '」）');
     await refreshEngine();
   } finally {
     btn.disabled = false;
@@ -1240,15 +1267,33 @@ async function refreshCache() {
 // ---------------------------------------------------------------------------
 // About & Usage Transparency (#about)
 // ---------------------------------------------------------------------------
+// Same wording as the Mac app (HostedUsageStats.costText): small amounts keep
+// enough digits not to read as zero.
 function formatCostDisplay(costUsd) {
   const usd = Math.max(0, Number(costUsd) || 0);
   const twd = usd * USD_TO_TWD;
-  if (usd === 0) {
-    return { usdText: 'US$0.0000', twdText: 'NT$0', full: 'US$0.0000（NT$0）' };
-  }
-  const usdText = 'US$' + usd.toFixed(4);
-  const twdText = twd < 1 ? '約 < NT$1' : '約 NT$' + twd.toFixed(2);
+  let usdText;
+  if (usd === 0) usdText = 'US$0';
+  else if (usd < 0.0001) usdText = '不到 US$0.0001';
+  else if (usd < 1) usdText = 'US$' + usd.toFixed(4);
+  else usdText = 'US$' + usd.toFixed(2);
+  let twdText;
+  if (usd === 0) twdText = 'NT$0';
+  else if (twd < 0.1) twdText = '不到 NT$0.1';
+  else if (twd < 10) twdText = '約 NT$' + twd.toFixed(1);
+  else twdText = '約 NT$' + Math.round(twd);
   return { usdText: usdText, twdText: twdText, full: usdText + '（' + twdText + '）' };
+}
+
+// Why the cost may be low or zero: lines the server already had in its
+// shared cache cost nothing. Null when nothing came from cache.
+function cacheNoteText(u) {
+  const cachedLines = Number(u && u.cachedLines) || 0;
+  if (cachedLines <= 0) return null;
+  if ((Number(u.cachedRequests) || 0) >= (Number(u.totalRequests) || 0)) {
+    return '這些字幕都已經有人用 AI 處理過，直接用伺服器上的共用結果，所以沒有花到 AI 費用。';
+  }
+  return '其中 ' + cachedLines.toLocaleString() + ' 句已經有人處理過，直接用伺服器上的共用結果，不另花 AI 費用。';
 }
 
 function renderAboutUsage() {
@@ -1261,10 +1306,11 @@ function renderAboutUsage() {
   $('usageTotalEpisodes').textContent = episodes.toLocaleString() + ' 部';
   $('usageTotalCost').textContent = cost.full;
 
+  const note = cacheNoteText(u);
   $('usageSummarySentence').textContent =
     'MultiSub 免費 AI 已為你處理了 ' + lines.toLocaleString() +
-    ' 句字幕，共 ' + episodes.toLocaleString() + ' 部影片，AI 費用約 ' +
-    cost.usdText + '（' + cost.twdText + '）。';
+    ' 句字幕，共 ' + episodes.toLocaleString() + ' 部影片，AI 費用' +
+    (cost.usdText === 'US$0' ? '為 US$0。' : '約 ' + cost.full + '。') + (note ? note : '');
 }
 
 async function refreshAboutUsage() {
@@ -1339,13 +1385,14 @@ function bindEvents() {
 
   // Hosted AI actions
   $('hostedTestBtn').addEventListener('click', onHostedTest);
+  $('toast').addEventListener('mouseenter', () => clearTimeout(toastState.timer));
+  $('toast').addEventListener('mouseleave', () => armToast(1600));
   $('hostedRefreshQuotaBtn').addEventListener('click', onHostedRefreshQuota);
   $('switchToHostedBtn').addEventListener('click', onSwitchToHosted);
 
   // BYOK drawer
   $('aiProvider').addEventListener('change', () => {
     $('aiApiKey').value = '';
-    $('testResult').hidden = true;
     $('modelsStatus').hidden = true;
     renderProviderFields(true);
   });

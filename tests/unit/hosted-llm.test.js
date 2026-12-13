@@ -434,22 +434,37 @@ test('429 quota-exceeded: throws quota-exceeded immediately, updates cached quot
   assert.equal(cached.quota.used, 6);
 });
 
-test('transient 429 rate-limited and 502 retry with backoff up to 2 times', async () => {
+test('502 retries with backoff; 429 rate-limited is handed to the job runner with its Retry-After', async () => {
   const sleeps = [];
   const f = scriptedFetch(
     registerOk('tok_retry'),
-    fakeResponse(429, { ok: false, error: 'rate-limited', detail: 'slow down' }, { 'retry-after': '1' }),
     fakeResponse(502, { ok: false, error: 'provider-error', detail: 'upstream hiccup' }),
     fakeResponse(200, { ok: true, translations: ['你好'], model: 'hosted-fast', cached: false, usage: { inputTokens: 10, outputTokens: 5, estimatedCostUsd: 0.00001 }, quota: SAMPLE_QUOTA })
   );
-  const { client } = makeClient({
-    fetchImpl: f,
-    sleepImpl: async (ms) => { sleeps.push(ms); }
-  });
+  const { client } = makeClient({ fetchImpl: f, sleepImpl: async (ms) => { sleeps.push(ms); } });
   const res = await client.translateLines({ movieId: 'ep1', lines: ['Hello'], targetLang: 'zh-TW' });
   assert.deepEqual(res.translations, ['你好']);
-  assert.equal(sleeps.length, 2);
-  assert.equal(sleeps[0], 1000);
+  assert.equal(sleeps.length, 1);
+
+  // The per-minute limit: no blocking sleep in here (Retry-After can be a
+  // minute), the error carries it, and it never reads as the daily quota.
+  const sleeps2 = [];
+  const f2 = scriptedFetch(
+    registerOk('tok_rl'),
+    fakeResponse(429, { ok: false, error: 'rate-limited', detail: 'too many requests, slow down', quota: Object.assign({}, SAMPLE_QUOTA, { remaining: 4 }) }, { 'retry-after': '57' })
+  );
+  const { client: c2 } = makeClient({ fetchImpl: f2, sleepImpl: async (ms) => { sleeps2.push(ms); } });
+  await assert.rejects(c2.translateLines({ movieId: 'ep1', lines: ['Hello'], targetLang: 'zh-TW' }),
+    (e) => e.code === 'rate-limited' && e.retryAfter === 57 && /自動重試/.test(e.detail));
+  assert.deepEqual(sleeps2, []);
+
+  // quota-exceeded stays the daily quota.
+  const f3 = scriptedFetch(
+    registerOk('tok_q'),
+    fakeResponse(429, { ok: false, error: 'quota-exceeded', detail: 'daily limit reached', quota: Object.assign({}, SAMPLE_QUOTA, { remaining: 0 }) }, { 'retry-after': '3600' })
+  );
+  const { client: c3 } = makeClient({ fetchImpl: f3 });
+  await assert.rejects(c3.translateLines({ movieId: 'ep1', lines: ['Hello'], targetLang: 'zh-TW' }), (e) => e.code === 'quota-exceeded');
 });
 
 test('network failure maps to network error code; abort maps to AbortError', async () => {
@@ -543,4 +558,24 @@ test('hostedUsage accumulates totalLines, tokens, costUsd, deduplicates seenMovi
   const { client: client2 } = makeClient({ storage });
   const persisted = await client2.getUsage();
   assert.deepEqual(persisted, usage);
+});
+
+test('hostedUsage counts shared-cache hits apart: they cost nothing, fresh calls add their cost', async () => {
+  const f = scriptedFetch(
+    registerOk('tok_c'),
+    fakeResponse(200, { ok: true, translations: ['一', '二'], model: 'm', cached: true, usage: { inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 }, quota: SAMPLE_QUOTA }),
+    fakeResponse(200, { ok: true, translations: ['三'], model: 'm', cached: false, usage: { inputTokens: 328, outputTokens: 36, estimatedCostUsd: 0.000047 }, quota: SAMPLE_QUOTA })
+  );
+  const { client } = makeClient({ fetchImpl: f });
+  await client.translateLines({ movieId: 'ep_c1', lines: ['One', 'Two'], targetLang: 'zh-TW' });
+  let u = await client.getUsage();
+  assert.equal(u.totalCostUsd, 0);
+  assert.equal(u.cachedRequests, 1);
+  assert.equal(u.cachedLines, 2);
+  await client.translateLines({ movieId: 'ep_c1', lines: ['Three'], targetLang: 'zh-TW' });
+  u = await client.getUsage();
+  assert.equal(u.totalRequests, 2);
+  assert.equal(u.cachedRequests, 1);
+  assert.equal(u.totalInputTokens, 328);
+  assert.ok(Math.abs(u.totalCostUsd - 0.000047) < 1e-12);
 });

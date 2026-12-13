@@ -903,3 +903,34 @@ test('normalizeCode folds free-form codes into known ones', () => {
   assert.equal(normalizeCode(''), 'provider-error');
   assert.equal(normalizeCode('bad-url'), 'bad-url');
 });
+
+test('hosted 429 rate-limited (per-minute limit): the job waits Retry-After and finishes, no error shown', async () => {
+  const quota = { limit: 6, used: 2, remaining: 4, episodesLeft: 4, moviesLeft: 2, resetAt: '2026-12-13T00:00:00Z' };
+  let translateCalls = 0;
+  let limitedAt = 0;
+  let sentInWindow = 0;
+  const bg = loadBackground({
+    initial: { config: { engine: 'hosted', hostedConsent: Date.now() } },
+    api: (url, init, body) => {
+      if (url.endsWith('/v1/register')) return fakeResponse(200, { ok: true, token: 'tok_rl', quota });
+      if (url.endsWith('/v1/quota')) return fakeResponse(200, { ok: true, quota });
+      if (url.endsWith('/v1/translate')) {
+        translateCalls++;
+        if (translateCalls === 1) {
+          limitedAt = Date.now();
+          return fakeResponse(429, { ok: false, error: 'rate-limited', detail: 'too many requests, slow down', quota }, { 'retry-after': '1' });
+        }
+        if (Date.now() - limitedAt < 1000) sentInWindow++;
+        return fakeResponse(200, { ok: true, translations: body.lines.map((l) => '譯:' + l), model: 'm', cached: false,
+          usage: { inputTokens: 10, outputTokens: 5, estimatedCostUsd: 0.0001 }, quota });
+      }
+      return fakeResponse(404, { ok: false, error: 'bad-request' });
+    }
+  });
+  const port = bg.connect('multisub');
+  port.post({ type: 'job', kind: 'translate', movieId: '81239999', totalCues: 300, targetLang: 'zh-TW', sourceLang: 'en', lines: ['Hello', 'World'] });
+  const end = await port.waitFor((m) => m.type === 'done' || m.type === 'error', 8000);
+  assert.equal(end.type, 'done', JSON.stringify(end));
+  assert.equal(translateCalls, 2);
+  assert.equal(sentInWindow, 0, 'nothing sent inside the Retry-After window');
+});

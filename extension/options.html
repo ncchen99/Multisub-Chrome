@@ -129,7 +129,6 @@
                 重新整理額度
               </button>
             </div>
-            <div id="hostedTestResult" class="result-box" role="status" aria-live="polite" hidden></div>
           </div>
 
           <div id="byokPanel" class="engine-panel" hidden>
@@ -184,7 +183,6 @@
               <button type="button" id="testAndSaveBtn" class="btn btn-primary">測試並儲存</button>
               <button type="button" id="removeKeyBtn" class="btn btn-danger-ghost" hidden>移除已儲存的 API Key</button>
             </div>
-            <div id="testResult" class="result-box" role="status" aria-live="polite" hidden></div>
           </div>
         </section>
 
@@ -364,7 +362,7 @@
           <dl class="stat-row">
             <div><dt>已處理字幕</dt><dd id="usageTotalLines">0 句</dd></div>
             <div><dt>已看影片</dt><dd id="usageTotalEpisodes">0 部</dd></div>
-            <div><dt>估計 AI 費用</dt><dd id="usageTotalCost">US$0.0000（NT$0）</dd></div>
+            <div><dt>估計 AI 費用</dt><dd id="usageTotalCost">US$0（NT$0）</dd></div>
           </dl>
           <p id="usageSummarySentence" class="usage-sentence"></p>
         </section>
@@ -381,7 +379,7 @@
         <section class="group" aria-labelledby="aboutHeading">
           <h2 id="aboutHeading">關於</h2>
           <dl class="about-list">
-            <div class="about-row"><dt>版本</dt><dd id="aboutVersion">v1.1.2</dd></div>
+            <div class="about-row"><dt>版本</dt><dd id="aboutVersion">v1.1.3</dd></div>
             <div class="about-row"><dt>授權</dt><dd>MIT License</dd></div>
             <div class="about-row"><dt>原始碼</dt><dd><a href="https://github.com/ncchen99/Multisub-Chrome" target="_blank" rel="noopener noreferrer" class="inline-link">GitHub<svg class="icon icon-xs" aria-hidden="true"><use href="icons/lucide-sprite.svg#external-link"/></svg></a></dd></div>
             <div class="about-row"><dt>隱私權</dt><dd><a href="https://github.com/ncchen99/Multisub-Chrome/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer" class="inline-link">隱私權政策<svg class="icon icon-xs" aria-hidden="true"><use href="icons/lucide-sprite.svg#external-link"/></svg></a></dd></div>
@@ -391,6 +389,10 @@
         </section>
       </section>
     </main>
+    <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true" hidden>
+      <svg class="icon icon-sm toast-icon" aria-hidden="true"><use id="toastIconUse" href="icons/lucide-sprite.svg#check"/></svg>
+      <span id="toastText"></span>
+    </div>
   </div>
 
   <dialog id="consentDialog" class="consent-dialog" aria-labelledby="consentTitle" aria-describedby="consentBody">

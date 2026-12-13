@@ -108,6 +108,8 @@
   const KIND_CODES = Object.freeze({
     authFailed: 'auth-failed',
     rateLimited: 'rate-limited',
+    // Out of credit or over a spending cap: waiting won't help.
+    quotaExhausted: 'provider-quota',
     network: 'network',
     badResponse: 'provider-error',
     provider: 'provider-error',
@@ -196,7 +198,7 @@
   function classify(status, detail) {
     const lower = String(detail).toLowerCase();
     if (status === 402 || looksLikeCreditProblem(lower)) {
-      return err('rateLimited', '額度不足：請到 AI 服務的網站儲值，或調高用量上限。（' + detail + '）', status);
+      return err('quotaExhausted', '額度不足：請到 AI 服務的網站儲值，或調高用量上限。（' + detail + '）', status);
     }
     if (status === 401 || status === 403 || looksLikeAuthProblem(lower)) {
       return err('authFailed', 'API Key 無效或沒有權限。（' + detail + '）', status);

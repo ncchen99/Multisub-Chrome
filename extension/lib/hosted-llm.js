@@ -41,6 +41,7 @@
       if (extra && typeof extra === 'object') {
         if (extra.status != null) this.status = extra.status;
         if (extra.quota != null) this.quota = extra.quota;
+        if (extra.retryAfter != null) this.retryAfter = extra.retryAfter;
       }
     }
   }
@@ -199,6 +200,10 @@
       totalInputTokens: 0,
       totalOutputTokens: 0,
       totalCostUsd: 0,
+      // Requests (and their lines) the server answered from its shared
+      // cache: already paid for by whoever asked first, so usage is zero.
+      cachedRequests: 0,
+      cachedLines: 0,
       seenMovieIds: [],
       totalMovies: 0
     };
@@ -217,6 +222,8 @@
       totalInputTokens: num(u.totalInputTokens),
       totalOutputTokens: num(u.totalOutputTokens),
       totalCostUsd: num(u.totalCostUsd),
+      cachedRequests: num(u.cachedRequests),
+      cachedLines: num(u.cachedLines),
       seenMovieIds: seen,
       totalMovies: Math.max(num(u.totalMovies), seen.length)
     };
@@ -246,7 +253,7 @@
       const m = root.chrome && root.chrome.runtime && root.chrome.runtime.getManifest && root.chrome.runtime.getManifest();
       if (m && m.version) return String(m.version);
     } catch (e) { /* ignore */ }
-    return '1.1.2';
+    return '1.1.3';
   }
 
   function headerValue(h, name) {
@@ -352,6 +359,10 @@
         current.totalInputTokens += Math.max(0, Number(usage.inputTokens) || 0);
         current.totalOutputTokens += Math.max(0, Number(usage.outputTokens) || 0);
         current.totalCostUsd += Math.max(0, Number(usage.estimatedCostUsd) || 0);
+        if (entry && entry.cached) {
+          current.cachedRequests += 1;
+          current.cachedLines += lineCount;
+        }
         if (movieId && movieId !== 'unknown' && !current.seenMovieIds.includes(movieId)) {
           if (current.seenMovieIds.length < MAX_SEEN_MOVIES) {
             current.seenMovieIds.push(movieId);
@@ -372,7 +383,9 @@
         totalRequests: u.totalRequests,
         totalInputTokens: u.totalInputTokens,
         totalOutputTokens: u.totalOutputTokens,
-        totalCostUsd: u.totalCostUsd
+        totalCostUsd: u.totalCostUsd,
+        cachedRequests: u.cachedRequests,
+        cachedLines: u.cachedLines
       };
     }
 
@@ -548,7 +561,20 @@
           throw new HostedLLMError('quota-exceeded', detail, { status: 429, quota: json && json.quota });
         }
 
-        // Transient rate-limit / 5xx -> Retry-After / exponential backoff.
+        // 429 rate-limited is the server's per-minute limit (60 requests a
+        // minute per device), not the daily quota. Its Retry-After is up to
+        // a minute, longer than a request should block here: hand it to the
+        // job runner (background.js), which pauses every request for that
+        // long and then asks again.
+        if (res.status === 429 && errCode !== 'quota-exceeded') {
+          const ra = Number(String(headerValue(res.headers, 'retry-after') || '').trim());
+          throw new HostedLLMError('rate-limited', '請求太頻繁，稍後會自動重試。', {
+            status: 429, quota: json && json.quota,
+            retryAfter: Number.isFinite(ra) && ra >= 0 ? ra : null
+          });
+        }
+
+        // Transient 5xx -> Retry-After / exponential backoff.
         if (TRANSIENT_STATUSES.has(res.status) && transientRetries < MAX_TRANSIENT_RETRIES) {
           const delay = retryDelay(res.headers, transientRetries);
           transientRetries++;
@@ -633,7 +659,7 @@
           totalUsage.outputTokens += Number(res.usage.outputTokens) || 0;
           totalUsage.estimatedCostUsd += Number(res.usage.estimatedCostUsd) || 0;
         }
-        await recordUsage({ lineCount: slice.length, movieId: movieId, usage: res.usage });
+        await recordUsage({ lineCount: slice.length, movieId: movieId, usage: res.usage, cached: res.cached === true });
       }
       return {
         translations: translations,
@@ -680,7 +706,7 @@
           totalUsage.outputTokens += Number(res.usage.outputTokens) || 0;
           totalUsage.estimatedCostUsd += Number(res.usage.estimatedCostUsd) || 0;
         }
-        await recordUsage({ lineCount: slice.length, movieId: movieId, usage: res.usage });
+        await recordUsage({ lineCount: slice.length, movieId: movieId, usage: res.usage, cached: res.cached === true });
       }
       return {
         glossary: merged,
@@ -737,7 +763,7 @@
           totalUsage.outputTokens += Number(res.usage.outputTokens) || 0;
           totalUsage.estimatedCostUsd += Number(res.usage.estimatedCostUsd) || 0;
         }
-        await recordUsage({ lineCount: slice.length, movieId: movieId, usage: res.usage });
+        await recordUsage({ lineCount: slice.length, movieId: movieId, usage: res.usage, cached: res.cached === true });
       }
       return {
         annotations: annotations,
@@ -780,7 +806,7 @@
           totalUsage.outputTokens += Number(res.usage.outputTokens) || 0;
           totalUsage.estimatedCostUsd += Number(res.usage.estimatedCostUsd) || 0;
         }
-        await recordUsage({ lineCount: slice.length, movieId: movieId, usage: res.usage });
+        await recordUsage({ lineCount: slice.length, movieId: movieId, usage: res.usage, cached: res.cached === true });
       }
       return {
         entries: entries,

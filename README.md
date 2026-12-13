@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-1.1.2-16a34a" alt="Version 1.1.2">
+  <img src="https://img.shields.io/badge/Version-1.1.3-d81f2a" alt="Version 1.1.3">
   <img src="https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4?logo=googlechrome&logoColor=white" alt="Chrome Manifest V3">
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-555555" alt="Windows & macOS">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a>
@@ -34,6 +34,13 @@
 | **Netflix 雙語字幕**（預設） | 原文字幕 + Netflix 官方第二語言字幕，時間軸自動對齊貼合 | 不用（零額度消耗） |
 | **AI 翻譯雙語字幕** | 原文字幕 + AI 翻譯的第二語言字幕（支援 12 種語言），自動擷取集數專有名詞表 | 內建免費 AI 開箱即用（亦支援自備金鑰 / Ollama） |
 | **生字標註** | 只留原文字幕，依你的 CEFR 程度（A2–C1）在難字／片語後面加上簡短意思 | 內建免費 AI 開箱即用（亦支援自備金鑰 / Ollama） |
+
+### v1.1.3 修正
+
+- 內建 AI 偶爾跳出「額度用完或請求太頻繁」：原因是快取命中的集數回得很快，一分鐘內送出的請求超過伺服器的每分鐘上限。現在送出前會先排隊控速，真的被擋時照伺服器給的秒數等一下再自動重試，不再顯示錯誤。「請求太頻繁」和「額度用完」的提示也分開了。
+- 「關於與支持」的 AI 費用一直是 0：同一集別人翻過時伺服器直接回傳共用快取，不花錢也不計費。現在會分開列出快取命中的次數，很小的金額也會顯示出來（例如「不到 US$0.0001」）。
+- 「測試連線」和「已改用內建 AI」這類一次性的結果改成畫面下方的提示，幾秒後自動消失。
+- 今日免費額度的進度條和上方選項卡同寬。顏色改成跟紅色主題搭配：還有餘裕時是灰色，用掉約三分之二變琥珀色，用完才變紅色。
 
 ### v1.1.2 介面更新
 
@@ -105,7 +112,7 @@ ANTHROPIC_API_KEY="sk-ant-..." ./tests/run.sh --e2e
 # 重新產生 Lucide 圖示 sprite（需要本機的 lucide-static 套件，見腳本開頭說明）
 node scripts/build-icons.mjs <lucide-static/icons 資料夾>
 
-# 打包 Chrome Web Store 上架用 zip（輸出至 dist/multisub-chrome-v1.1.2.zip）
+# 打包 Chrome Web Store 上架用 zip（輸出至 dist/multisub-chrome-v1.1.3.zip）
 ./scripts/package.sh
 ```
 

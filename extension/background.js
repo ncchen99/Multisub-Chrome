@@ -105,6 +105,26 @@ const KEEPALIVE_ALARM = 'multisub-keepalive';
 const RETRY_DELAYS_MS = [2000, 6000];
 // Retried with RETRY_DELAYS_MS before a chunk is given up on.
 const TRANSIENT_CODES = new Set(['rate-limited', 'network', 'provider-error']);
+// 'rate-limited' is the service's per-minute request limit (the built-in
+// AI allows 60 requests a minute per device), not the daily quota
+// ('quota-exceeded'). It passes by itself, so the whole job waits it out:
+// for the server's Retry-After when it sent one (plus a little jitter,
+// at most RATE_LIMIT_MAX_WAIT_MS), else for these delays, before the same
+// chunk is asked again. Waiting doesn't count as a failed chunk.
+const RATE_LIMIT_DELAYS_MS = [5000, 15000, 30000, 60000];
+const RATE_LIMIT_MAX_WAIT_MS = 90000;
+const RATE_LIMIT_JITTER_MS = 2000;
+// Episodes already in the server's shared cache come back in a fraction of
+// a second, so four workers could easily send well over 60 requests a
+// minute. On the built-in AI, requests from every job go through a token
+// bucket: up to HOSTED_BURST at once, then one per HOSTED_GAP_MS. The server
+// counts per clock minute, so at most HOSTED_BURST + 60000 / HOSTED_GAP_MS
+// (10 + 48 = 58) land in any one minute.
+const HOSTED_BURST = 10;
+const HOSTED_GAP_MS = 1250;
+// Shared by every hosted job: the server's limit is per device. `pause`
+// settles when the last rate-limit wait is over.
+const hostedPace = { tokens: HOSTED_BURST, refilling: false, waiters: [], pause: Promise.resolve() };
 // Codes no other chunk can get past (the engine itself isn't usable), so the
 // whole job stops. Anything else only costs the chunk that hit it.
 const FATAL_CODES = new Set((typeof MS !== 'undefined' && MS.FATAL_CODES) || [
@@ -182,6 +202,60 @@ function profileFor(engine) {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// How long to wait after the attempt-th (0-based) rate-limited reply.
+function rateLimitDelay(e, attempt) {
+  const base = e && Number.isFinite(e.retryAfter)
+    ? e.retryAfter * 1000
+    : RATE_LIMIT_DELAYS_MS[Math.min(attempt, RATE_LIMIT_DELAYS_MS.length - 1)];
+  return Math.min(RATE_LIMIT_MAX_WAIT_MS, Math.max(1000, base) + Math.floor(Math.random() * RATE_LIMIT_JITTER_MS));
+}
+
+// Waits until this job may send its next request: until a rate-limit wait
+// is over (the job's own and, on the built-in AI, the shared one), then on
+// the built-in AI for a token from the bucket (HOSTED_BURST). Waits are
+// timers rather than clock arithmetic, so they follow setTimeout exactly.
+async function paceRequest(job) {
+  for (;;) {
+    const own = job.pause;
+    const shared = hostedPace.pause;
+    await own;
+    if (job.hosted) await shared;
+    if (job.stopped()) return;
+    // A newer wait started meanwhile: wait for that one too.
+    if (job.pause !== own || (job.hosted && hostedPace.pause !== shared)) continue;
+    if (job.hosted) await takeHostedToken();
+    return;
+  }
+}
+
+function takeHostedToken() {
+  return new Promise((resolve) => {
+    hostedPace.waiters.push(resolve);
+    drainHostedTokens();
+  });
+}
+
+function drainHostedTokens() {
+  while (hostedPace.tokens >= 1 && hostedPace.waiters.length) {
+    hostedPace.tokens--;
+    hostedPace.waiters.shift()();
+  }
+  if (hostedPace.tokens < HOSTED_BURST && !hostedPace.refilling) {
+    hostedPace.refilling = true;
+    setTimeout(() => {
+      hostedPace.refilling = false;
+      hostedPace.tokens++;
+      drainHostedTokens();
+    }, HOSTED_GAP_MS);
+  }
+}
+
+function pauseForRateLimit(job, ms) {
+  const wait = sleep(ms);
+  job.pause = Promise.all([job.pause, wait]);
+  if (job.hosted) hostedPace.pause = Promise.all([hostedPace.pause, wait]);
 }
 
 // ---------------------------------------------------------------------------
@@ -395,6 +469,8 @@ async function startJob(conn, msg) {
     failedChunks: 0,
     consecutiveFailures: 0,
     lastChunkError: null,
+    hosted: false, // set once the engine is known (runJob)
+    pause: Promise.resolve(), // settles when a rate-limit wait is over (paceRequest)
     cancelled: false,
     failure: null,
     ended: false,
@@ -437,7 +513,9 @@ async function runJob(job) {
     return;
   }
 
-  const profile = profileFor(await currentEngine());
+  const engine = await currentEngine();
+  const profile = profileFor(engine);
+  job.hosted = !!(engine && engine.active === 'hosted');
   if (job.stopped()) return;
 
   let chunks;
@@ -573,14 +651,26 @@ async function runWorker(job) {
 }
 
 async function runChunkWithRetry(job, chunk) {
-  for (let attempt = 0; ; attempt++) {
+  let attempt = 0;
+  let rateLimited = 0;
+  for (;;) {
+    await paceRequest(job);
+    if (job.stopped()) return;
     try {
       return await runChunk(job, chunk);
     } catch (e) {
+      if (job.stopped()) throw e;
       const code = e && e.code ? normalizeCode(e.code) : 'provider-error';
-      if (job.stopped() || !TRANSIENT_CODES.has(code) || attempt >= RETRY_DELAYS_MS.length) throw e;
+      if (code === 'rate-limited') {
+        if (rateLimited >= RATE_LIMIT_DELAYS_MS.length) throw e;
+        const wait = rateLimitDelay(e, rateLimited++);
+        dbg('chunk', chunk, 'rate-limited - every request waits', wait, 'ms');
+        pauseForRateLimit(job, wait);
+        continue;
+      }
+      if (!TRANSIENT_CODES.has(code) || attempt >= RETRY_DELAYS_MS.length) throw e;
       dbg('chunk', chunk, 'failed with', code, '- retrying');
-      await sleep(RETRY_DELAYS_MS[attempt]);
+      await sleep(RETRY_DELAYS_MS[attempt++]);
       if (job.stopped()) return;
     }
   }

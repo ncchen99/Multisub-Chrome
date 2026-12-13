@@ -155,14 +155,18 @@
     'model-not-ready': '這個 AI 引擎還不能用，請到 MultiSub 設定頁檢查設定',
     'auth-failed': 'API Key 無效或已過期，請到 MultiSub 設定頁重新貼上',
     'quota-exceeded': '今日免費 AI 額度已用完（每日 6 集劇集或 3 部電影），明天會自動重置，或到設定填入自己的 API Key 繼續使用',
-    'rate-limited': 'AI 服務的額度用完或請求太頻繁，請稍後再試',
+    // The service's short-term limit (per minute); background.js waits it
+    // out and content.js asks again later, so this says no more than that.
+    'rate-limited': 'AI 請求太頻繁，稍等一下會自動重試',
+    // Your own API key's account is out of credit or over its spending cap.
+    'provider-quota': 'AI 服務帳戶的額度用完了，請到服務商網站儲值或調高用量上限',
     'network': '連不上 AI 服務，請檢查網路',
     'provider-error': 'AI 服務暫時出錯，請稍後再試'
   });
 
   // Errors that cannot be recovered by retrying other chunks in the same job.
   const FATAL_CODES = Object.freeze([
-    'auth-failed', 'engine-not-ready', 'consent-required', 'model-not-ready', 'native-unavailable', 'quota-exceeded'
+    'auth-failed', 'provider-quota', 'engine-not-ready', 'consent-required', 'model-not-ready', 'native-unavailable', 'quota-exceeded'
   ]);
 
   const HOSTED_API_BASE = 'https://multisub-api.ncchen99.workers.dev';
