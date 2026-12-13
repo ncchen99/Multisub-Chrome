@@ -315,6 +315,21 @@ test('annotate: two malformed replies -> empty picks; refusal -> empty picks', a
   await assert.rejects(T.annotate({ client: fakeClient(new LLM.CloudLLMError('rateLimited', 'slow', 429)), lines: ANN_LINES, targetLang: 'zh-TW' }), (e) => e.code === 'rate-limited');
 });
 
+test('annotate: English source drops glosses for words below the learner level; other sources keep them', async () => {
+  const reply = JSON.stringify([
+    { i: 1, term: 'need', gloss: '需要' },
+    { i: 1, term: 'figure out', gloss: '弄清楚' },
+    { i: 2, term: 'reluctant', gloss: '不情願' }
+  ]);
+  const lines = ['We need to figure out what happened.', 'She was reluctant to sign the meticulous audit.'];
+  const en = await T.annotate({ client: fakeClient(reply), lines, sourceLang: 'en', targetLang: 'zh-TW', level: 'B1' });
+  assert.deepEqual(en, [[{ term: 'figure out', gloss: '弄清楚' }], [{ term: 'reluctant', gloss: '不情願' }]]);
+  const c1 = await T.annotate({ client: fakeClient(reply), lines, sourceLang: 'en', targetLang: 'zh-TW', level: 'C1' });
+  assert.deepEqual(c1, [[{ term: 'figure out', gloss: '弄清楚' }], []], 'reluctant (B2) is known to a C1 learner');
+  const fr = await T.annotate({ client: fakeClient(reply), lines, sourceLang: 'fr', targetLang: 'zh-TW', level: 'B1' });
+  assert.equal(fr[0].length, 2, 'no English word list for French: picks kept');
+});
+
 test('annotate: non-English source has no candidates and a named source language', async () => {
   const client = fakeClient('[]');
   await T.annotate({ client, lines: ['Bonjour'], sourceLang: 'fr-CA', targetLang: 'en', level: 'A2' });
