@@ -620,6 +620,7 @@ input[type="color"]:disabled { opacity: 0.4; cursor: not-allowed; }
 /* --- Vocabulary ------------------------------------------------------ */
 .inline-select { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-dim); }
 .inline-select .ms-select { width: 112px; }
+.voice-hint { margin: 12px 0 0; }
 .vocab-jobs { display: flex; flex-direction: column; gap: 8px; margin: 16px 0 0; }
 .vocab-job-banner {
   display: flex;

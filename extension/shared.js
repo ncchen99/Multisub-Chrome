@@ -60,6 +60,72 @@
     ].join(', ');
   }
 
+  // ---------------------------------------------------------------------------
+  // Pronunciation voice (生詞本)
+  // ---------------------------------------------------------------------------
+  // speechSynthesis lists every voice the system has, and on macOS the first
+  // en-US one is often a novelty voice ("Albert", "Bad News") or a robotic
+  // Eloquence voice ("Eddy", "Grandma"). These names are never picked.
+  const NOVELTY_VOICES = Object.freeze([
+    'albert', 'bad news', 'bahh', 'bells', 'boing', 'bubbles', 'cellos', 'good news',
+    'jester', 'organ', 'superstar', 'trinoids', 'whisper', 'wobble', 'zarvox',
+    'fred', 'junior', 'kathy', 'ralph', 'eddy', 'flo', 'grandma', 'grandpa', 'reed',
+    'rocko', 'sandy', 'shelley', 'deranged', 'hysterical', 'pipe organ', 'princess'
+  ]);
+
+  const voiceLang = (v) => String((v && v.lang) || '').replace(/_/g, '-').toLowerCase();
+
+  function voiceBaseName(v) {
+    // "Eddy (English (US))", "Ava (Premium)" -> "eddy", "ava"
+    return String((v && v.name) || '').replace(/\s*\(.*$/, '').trim().toLowerCase();
+  }
+
+  function isNoveltyVoice(v) {
+    return NOVELTY_VOICES.indexOf(voiceBaseName(v)) !== -1;
+  }
+
+  /** True for voices that sound natural: Apple's Premium/Enhanced/Siri
+   *  voices, Microsoft's "Natural"/"Online" neural voices, Google's cloud
+   *  voices in Chrome. */
+  function isNaturalVoice(v) {
+    const name = String((v && v.name) || '');
+    return /\b(Premium|Enhanced|Siri|Natural|Neural)\b/i.test(name) ||
+      /\bOnline\b/i.test(name) || /^Google\b/.test(name);
+  }
+
+  function scoreVoice(v, lang) {
+    const want = String(lang || 'en-US').toLowerCase();
+    const vl = voiceLang(v);
+    const primary = want.split('-')[0];
+    if (isNoveltyVoice(v)) return -Infinity;
+    let score;
+    if (vl === want) score = 100;
+    else if (vl.split('-')[0] === primary) score = 40;
+    else return -Infinity;
+    const name = String(v.name || '');
+    if (/\b(Premium)\b/i.test(name)) score += 35;
+    else if (/\b(Enhanced|Siri)\b/i.test(name)) score += 30;
+    else if (/\b(Natural|Neural)\b/i.test(name) || /\bOnline\b/i.test(name)) score += 30;
+    else if (/^Google\b/.test(name)) score += 20;
+    if (v.default) score += 1;
+    return score;
+  }
+
+  /**
+   * The best voice in `voices` (speechSynthesis.getVoices()) for `lang`
+   * ("en-US", "en-GB"): exact language before other English, natural-sounding
+   * voices before plain ones, never a novelty voice. null when none fits.
+   */
+  function pickSpeechVoice(voices, lang) {
+    let best = null;
+    let bestScore = -Infinity;
+    for (const v of Array.isArray(voices) ? voices : []) {
+      const sc = scoreVoice(v, lang);
+      if (sc > bestScore) { best = v; bestScore = sc; }
+    }
+    return best;
+  }
+
   // `name` is the language's name in Traditional Chinese, for sentences such
   // as 「這部片沒有 Netflix 官方的日文字幕」; `label` is what the pickers show.
   const LANGUAGES = Object.freeze([
@@ -723,6 +789,10 @@
     DEFAULT_STYLES: DEFAULT_STYLES,
     OUTLINE_STYLES: OUTLINE_STYLES,
     outlineShadow: outlineShadow,
+    NOVELTY_VOICES: NOVELTY_VOICES,
+    isNoveltyVoice: isNoveltyVoice,
+    isNaturalVoice: isNaturalVoice,
+    pickSpeechVoice: pickSpeechVoice,
     DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     DEFAULT_MODE: DEFAULT_MODE,
     FALLBACK_TARGET_LANG: FALLBACK_TARGET_LANG,

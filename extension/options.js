@@ -914,21 +914,53 @@ function updateStyle(patch) {
 // ---------------------------------------------------------------------------
 // Vocabulary Book (生詞本)
 // ---------------------------------------------------------------------------
-function speakText(text) {
+// getVoices() is often empty until the browser fires 'voiceschanged'.
+function loadSpeechVoices() {
+  const synth = window.speechSynthesis;
+  const now = synth.getVoices() || [];
+  if (now.length) return Promise.resolve(now);
+  return new Promise((resolve) => {
+    const done = () => { synth.removeEventListener('voiceschanged', done); resolve(synth.getVoices() || []); };
+    synth.addEventListener('voiceschanged', done);
+    setTimeout(done, 1500);
+  });
+}
+
+async function speakText(text) {
   if (!text || typeof window.speechSynthesis === 'undefined') return;
   try {
     window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
     const accent = $('pronunciationAccent').value || 'en-US';
-    utter.lang = accent;
-    const voices = window.speechSynthesis.getVoices() || [];
-    const exact = voices.find((v) => v.lang && v.lang.toLowerCase() === accent.toLowerCase());
-    const fallback = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('en'));
-    if (exact) utter.voice = exact;
-    else if (fallback) utter.voice = fallback;
+    const voice = MS.pickSpeechVoice(await loadSpeechVoices(), accent);
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = voice ? voice.lang : accent;
+    if (voice) utter.voice = voice;
     utter.rate = 0.95;
     window.speechSynthesis.speak(utter);
   } catch (e) { /* ignore speech errors */ }
+}
+
+// Says which voice the 生詞本 uses and, when it isn't a natural-sounding one,
+// how to get one on this system.
+async function renderVoiceHint() {
+  const hint = $('voiceHint');
+  if (!hint || typeof window.speechSynthesis === 'undefined') return;
+  const accent = $('pronunciationAccent').value || 'en-US';
+  const voice = MS.pickSpeechVoice(await loadSpeechVoices(), accent);
+  if (!voice) {
+    hint.textContent = '這台電腦沒有英文語音，可以在系統的語音設定裡下載。';
+    hint.hidden = false;
+    return;
+  }
+  if (MS.isNaturalVoice(voice)) {
+    hint.hidden = true;
+    return;
+  }
+  const isMac = /Mac/i.test(navigator.platform || navigator.userAgent || '');
+  hint.textContent = '目前語音：' + voice.name + '。' + (isMac
+    ? '想要更自然的聲音，可以到「系統設定 › 輔助使用 › 朗讀內容 › 系統語音」下載英文的「進階」語音（例如 Ava 或 Zoe），然後重開 Chrome。'
+    : '想要更自然的聲音，可以在系統的語音設定裡下載英文的自然語音，然後重開瀏覽器。');
+  hint.hidden = false;
 }
 
 function episodeDisplayTitle(ep) {
@@ -1188,6 +1220,7 @@ function exportSelectedVocab(format) {
 }
 
 async function refreshVocab() {
+  renderVoiceHint();
   const [listRes, statusRes] = await Promise.all([
     send({ type: 'vocab-list' }),
     send({ type: 'vocab-statuses' })
@@ -1530,3 +1563,8 @@ async function init() {
 }
 
 init();
+
+// The 生詞本's voice hint follows the 美式 / 英式 choice.
+if (document.getElementById('pronunciationAccent')) {
+  document.getElementById('pronunciationAccent').addEventListener('change', () => { renderVoiceHint(); });
+}
