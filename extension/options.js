@@ -24,9 +24,17 @@ const FONT_OPTIONS = [
 
 const STYLE_PRESETS = [
   {
+    id: 'netflix',
+    name: 'Netflix 原生',
+    styles: Object.assign({}, MS.DEFAULT_STYLES)
+  },
+  {
     id: 'classic',
     name: '經典雙語',
-    styles: Object.assign({}, MS.DEFAULT_STYLES)
+    styles: Object.assign({}, MS.DEFAULT_STYLES, {
+      backgroundOpacity: 0.5,
+      outlineStyle: 'hard'
+    })
   },
   {
     id: 'minimal',
@@ -37,6 +45,7 @@ const STYLE_PRESETS = [
       backgroundOpacity: 0,
       outlineEnabled: true,
       outlineColor: '#000000',
+      outlineStyle: 'hard',
       fontFamily: FONT_OPTIONS[1].css,
       lineHeight: 1.3,
       boldEnabled: false
@@ -51,6 +60,7 @@ const STYLE_PRESETS = [
       backgroundOpacity: 0.65,
       outlineEnabled: true,
       outlineColor: '#000000',
+      outlineStyle: 'hard',
       fontFamily: FONT_OPTIONS[2].css,
       lineHeight: 1.4,
       boldEnabled: false
@@ -65,6 +75,7 @@ const STYLE_PRESETS = [
       backgroundOpacity: 0.8,
       outlineEnabled: true,
       outlineColor: '#000000',
+      outlineStyle: 'hard',
       fontFamily: FONT_OPTIONS[1].css,
       lineHeight: 1.45,
       boldEnabled: true
@@ -801,13 +812,9 @@ function hexToRgba(hex, alpha) {
   return 'rgba(' + r + ', ' + g + ', ' + b + ', ' + alpha + ')';
 }
 
-function buildOutlineShadow(color) {
-  return [
-    '-1px -1px 0 ' + color, '0 -1px 0 ' + color, '1px -1px 0 ' + color,
-    '-1px 0 0 ' + color, '1px 0 0 ' + color,
-    '-1px 1px 0 ' + color, '0 1px 0 ' + color, '1px 1px 0 ' + color,
-    '0 2px 4px rgba(0, 0, 0, 0.7)'
-  ].join(', ');
+// The same text-shadow the overlay draws, so the previews match it.
+function buildOutlineShadow(s) {
+  return MS.outlineShadow(s.outlineEnabled, s.outlineColor, s.outlineStyle);
 }
 
 function stylesMatchPreset(a, b) {
@@ -816,6 +823,7 @@ function stylesMatchPreset(a, b) {
     Math.abs(Number(a.backgroundOpacity) - Number(b.backgroundOpacity)) < 0.01 &&
     !!a.outlineEnabled === !!b.outlineEnabled &&
     a.outlineColor.toLowerCase() === b.outlineColor.toLowerCase() &&
+    (a.outlineStyle || 'soft') === (b.outlineStyle || 'soft') &&
     a.fontFamily === b.fontFamily &&
     Math.abs(Number(a.lineHeight) - Number(b.lineHeight)) < 0.01 &&
     !!a.boldEnabled === !!b.boldEnabled;
@@ -831,7 +839,7 @@ function buildStylePresets() {
 
     const swatch = el('div', 'preset-swatch');
     const bg = hexToRgba(preset.styles.backgroundColor, preset.styles.backgroundOpacity);
-    const shadow = preset.styles.outlineEnabled ? buildOutlineShadow(preset.styles.outlineColor) : 'none';
+    const shadow = buildOutlineShadow(preset.styles);
     for (const sample of ['Hello world', '雙語字幕預覽']) {
       const line = el('span', 'preset-swatch-line', sample);
       line.style.color = preset.styles.textColor;
@@ -873,6 +881,8 @@ function renderStyleControls() {
   $('styleOutlineColor').value = s.outlineColor;
   $('styleOutlineColor').disabled = !s.outlineEnabled;
   $('styleOutlineColorHex').textContent = s.outlineColor.toUpperCase();
+  $('styleOutlineStyle').value = s.outlineStyle === 'hard' ? 'hard' : 'soft';
+  $('styleOutlineStyle').disabled = !s.outlineEnabled;
   renderStylePreview();
   updateActivePresetCard();
 }
@@ -880,7 +890,7 @@ function renderStyleControls() {
 function renderStylePreview() {
   const s = state.styles;
   const bg = hexToRgba(s.backgroundColor, s.backgroundOpacity);
-  const shadow = s.outlineEnabled ? buildOutlineShadow(s.outlineColor) : 'none';
+  const shadow = buildOutlineShadow(s);
   for (const node of [$('previewLinePrimary'), $('previewLineSecond')]) {
     node.style.color = s.textColor;
     node.style.backgroundColor = bg;
@@ -1425,6 +1435,7 @@ function bindEvents() {
   $('styleBgOpacity').addEventListener('input', (e) => updateStyle({ backgroundOpacity: parseFloat(e.target.value) }));
   $('styleOutlineEnabled').addEventListener('change', (e) => updateStyle({ outlineEnabled: e.target.checked }));
   $('styleOutlineColor').addEventListener('input', (e) => updateStyle({ outlineColor: e.target.value }));
+  $('styleOutlineStyle').addEventListener('change', (e) => updateStyle({ outlineStyle: e.target.value }));
   $('resetStylesBtn').addEventListener('click', () => updateStyle(Object.assign({}, MS.DEFAULT_STYLES)));
 
   // Vocab

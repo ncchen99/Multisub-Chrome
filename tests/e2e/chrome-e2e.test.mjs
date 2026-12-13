@@ -971,9 +971,9 @@ test('MultiSub v' + VERSION + ' in real Chrome (consent dialog, hosted AI, setti
     });
 
     // -----------------------------------------------------------------------
-    // d) Minimalist #styles: 4 presets + collapsed #advancedStyles
+    // d) Minimalist #styles: 5 presets + collapsed #advancedStyles
     // -----------------------------------------------------------------------
-    await step('d) options#styles: 4 visual presets + collapsed advanced styles persist', { needs: ['extension'] }, async () => {
+    await step('d) options#styles: 5 visual presets + collapsed advanced styles persist', { needs: ['extension'] }, async () => {
       current = options;
       await options.evaluate(`location.hash = '#styles'`);
       await options.waitFor(`!document.getElementById('panel-styles').hidden`, { label: 'styles panel' });
@@ -984,7 +984,7 @@ test('MultiSub v' + VERSION + ' in real Chrome (consent dialog, hosted AI, setti
         color: getComputedStyle($('previewLinePrimary')).color,
         bold: $('styleBold').checked
       })`);
-      assert.deepEqual(initStyles.presets, ['classic', 'minimal', 'cinema', 'focus']);
+      assert.deepEqual(initStyles.presets, ['netflix', 'classic', 'minimal', 'cinema', 'focus']);
       assert.equal(initStyles.advOpen, false, 'advanced styles collapsed by default');
       assert.equal(initStyles.color, 'rgb(255, 255, 255)');
       assert.equal(initStyles.bold, false);

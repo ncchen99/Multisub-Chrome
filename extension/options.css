@@ -538,7 +538,7 @@ input::placeholder { color: var(--text-faint); }
 .preview-primary { font-size: 20px; }
 .preview-second { font-size: 17px; }
 
-.preset-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.preset-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
 .preset-card {
   display: flex;
   flex-direction: column;

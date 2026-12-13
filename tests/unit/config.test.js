@@ -296,3 +296,27 @@ test('trimWS trims Unicode whitespace and newlines only at the ends', () => {
   assert.equal(Config.trimWS('a b'), 'a b');
   assert.equal(Config.trimWS(null), '');
 });
+
+test('normalizeStyles: a saved style still at the old default moves to the Netflix-like default', () => {
+  const legacy = Object.assign({}, Config.LEGACY_DEFAULT_STYLES);
+  assert.deepEqual(Config.normalizeStyles(legacy), Config.defaultStyles());
+  // Upper-case hex as some color pickers write it is still the old default.
+  assert.deepEqual(Config.normalizeStyles(Object.assign({}, legacy, { textColor: '#FFFFFF' })), Config.defaultStyles());
+  assert.equal(Config.defaultStyles().backgroundOpacity, 0);
+  assert.equal(Config.defaultStyles().outlineStyle, 'soft');
+});
+
+test('normalizeStyles: an older style the user changed keeps its box and its crisp outline', () => {
+  const s = Config.normalizeStyles(Object.assign({}, Config.LEGACY_DEFAULT_STYLES, { textColor: '#ffd966', backgroundOpacity: 0.65 }));
+  assert.equal(s.textColor, '#ffd966');
+  assert.equal(s.backgroundOpacity, 0.65);
+  assert.equal(s.outlineStyle, 'hard');
+});
+
+test('normalizeStyles: outlineStyle is soft or hard, anything else falls back to soft', () => {
+  const d = Config.defaultStyles();
+  assert.equal(Config.normalizeStyles(Object.assign({}, d, { outlineStyle: 'hard' })).outlineStyle, 'hard');
+  assert.equal(Config.normalizeStyles(Object.assign({}, d, { outlineStyle: 'soft', backgroundOpacity: 0.5 })).outlineStyle, 'soft');
+  assert.equal(Config.normalizeStyles(Object.assign({}, d, { outlineStyle: 'glow' })).outlineStyle, 'soft');
+  assert.equal(Config.normalizeStyles(Object.assign({}, d, { outlineStyle: 3 })).outlineStyle, 'soft');
+});
