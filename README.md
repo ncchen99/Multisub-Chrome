@@ -10,6 +10,12 @@
 </p>
 
 <p align="center">
+  <a href="https://chromewebstore.google.com/detail/multisub/hcnghmmhpelilcegegddhklajlgdmcfm"><img src="https://img.shields.io/badge/Chrome_線上應用程式商店-加到_Chrome-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white" alt="在 Chrome 線上應用程式商店下載 MultiSub"></a>
+</p>
+
+<p align="center">
+  <a href="https://chromewebstore.google.com/detail/multisub/hcnghmmhpelilcegegddhklajlgdmcfm"><img src="https://img.shields.io/chrome-web-store/v/hcnghmmhpelilcegegddhklajlgdmcfm?label=Chrome%20Web%20Store&logo=googlechrome&logoColor=white&color=4285F4" alt="Chrome Web Store 版本"></a>
+  <a href="https://chromewebstore.google.com/detail/multisub/hcnghmmhpelilcegegddhklajlgdmcfm"><img src="https://img.shields.io/chrome-web-store/users/hcnghmmhpelilcegegddhklajlgdmcfm?label=users&color=4285F4" alt="Chrome Web Store 使用者數"></a>
   <img src="https://img.shields.io/badge/Version-1.1.3-d81f2a" alt="Version 1.1.3">
   <img src="https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4?logo=googlechrome&logoColor=white" alt="Chrome Manifest V3">
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-555555" alt="Windows & macOS">
@@ -86,8 +92,12 @@
 
 ## 安裝方式
 
-### 1. Chrome 線上應用程式商店
-審核通過後會補上商店連結。
+### 1. Chrome 線上應用程式商店（推薦）
+MultiSub 已在 2026 年 12 月 12 日於 Chrome 線上應用程式商店公開上架，到 [MultiSub 的商店頁面](https://chromewebstore.google.com/detail/multisub/hcnghmmhpelilcegegddhklajlgdmcfm) 按「加到 Chrome」就能安裝，之後的版本會自動更新。
+
+[![在 Chrome 線上應用程式商店下載 MultiSub](https://img.shields.io/badge/Chrome_線上應用程式商店-加到_Chrome-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/multisub/hcnghmmhpelilcegegddhklajlgdmcfm)
+
+商店上的版本要等 Google 審核通過才會更新，可能比這個 repo 的原始碼晚幾天。
 
 ### 2. 手動載入（開發者模式）
 本專案為純 Vanilla JavaScript，**無需編譯或打包步驟**：

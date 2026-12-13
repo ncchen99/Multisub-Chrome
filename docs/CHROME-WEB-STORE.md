@@ -1,5 +1,7 @@
 # MultiSub for Chrome — Chrome Web Store 上架資料表
 
+> **上架狀態**：2026 年 12 月 12 日以 1.1.0 版公開上架。商店頁面：<https://chromewebstore.google.com/detail/multisub/hcnghmmhpelilcegegddhklajlgdmcfm>（擴充功能 ID `hcnghmmhpelilcegegddhklajlgdmcfm`）。之後上傳新版本時，沿用同一個項目更新即可。
+
 ## 商店資訊 (Store Listing)
 
 - **名稱 (Manifest Name)**：`MultiSub`
