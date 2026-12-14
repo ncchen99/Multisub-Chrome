@@ -280,6 +280,9 @@
       await ensureLexicon();
       candidates = lines.map((l) => Lexicon.candidates(l, level));
     }
+    // English source: drop glosses for single words the word list puts below
+    // the learner's level (models over-annotate easy words like "leave").
+    const keepUseful = (anns) => (candidates != null ? Lexicon.dropKnownPicks(anns, level) : anns);
     if (isHostedEngine(client)) {
       const res = await client.hosted.annotateLines({
         movieId: a.movieId,
@@ -295,7 +298,7 @@
         signal: a.signal
       });
       const rawAnns = Array.isArray(res && res.annotations) ? res.annotations : lines.map(() => []);
-      return Prompts.validateAnnotations(rawAnns, lines, targetLang);
+      return keepUseful(Prompts.validateAnnotations(rawAnns, lines, targetLang));
     }
     let sourceLanguage;
     // trimmingCharacters(in: .whitespaces): spaces and tabs only.
@@ -323,7 +326,7 @@
         parsed = Prompts.parseAnnotations(retry, lines.length);
       }
       if (parsed == null) return none;
-      return Prompts.validateAnnotations(parsed, lines, targetLang);
+      return keepUseful(Prompts.validateAnnotations(parsed, lines, targetLang));
     } catch (e) {
       if (isRefusal(e)) return none;
       throw e;

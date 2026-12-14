@@ -39,9 +39,10 @@
   const SubtitleStyle = Object.freeze({
     defaultTextColor: '#ffffff',
     defaultBackgroundColor: '#000000',
-    defaultBackgroundOpacity: 0.5,
+    defaultBackgroundOpacity: 0,
     defaultOutlineEnabled: true,
     defaultOutlineColor: '#000000',
+    defaultOutlineStyle: 'soft',
     defaultFontFamily: '"Netflix Sans", "Helvetica Neue", "Segoe UI", "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif',
     defaultLineHeight: 1.35,
     defaultBoldEnabled: false
@@ -61,26 +62,61 @@
       backgroundOpacity: SubtitleStyle.defaultBackgroundOpacity,
       outlineEnabled: SubtitleStyle.defaultOutlineEnabled,
       outlineColor: SubtitleStyle.defaultOutlineColor,
+      outlineStyle: SubtitleStyle.defaultOutlineStyle,
       fontFamily: SubtitleStyle.defaultFontFamily,
       lineHeight: SubtitleStyle.defaultLineHeight,
       boldEnabled: SubtitleStyle.defaultBoldEnabled
     };
   }
 
+  // The style every install had before outlineStyle existed (a half-opaque
+  // box and a crisp outline). Only used to recognise a saved style that is
+  // still exactly that default; see normalizeStyles().
+  const LEGACY_DEFAULT_STYLES = Object.freeze({
+    textColor: '#ffffff',
+    backgroundColor: '#000000',
+    backgroundOpacity: 0.5,
+    outlineEnabled: true,
+    outlineColor: '#000000',
+    fontFamily: SubtitleStyle.defaultFontFamily,
+    lineHeight: 1.35,
+    boldEnabled: false
+  });
+
   // Like SubtitleStyle.init(from:): each missing (or wrongly typed) field
   // falls back to its default on its own.
+  //
+  // A style saved before outlineStyle existed has no such field. If it is
+  // still the old default untouched, the user never chose it, so it moves
+  // to the new default (no box, soft outline). Anything else was the user's
+  // own choice: it keeps its box and gets the crisp outline it was drawn
+  // with ('hard').
   function normalizeStyles(raw) {
     const d = defaultStyles();
     const s = raw && typeof raw === 'object' ? raw : {};
     const str = (v, def) => (typeof v === 'string' ? v : def);
     const num = (v, def) => (typeof v === 'number' && Number.isFinite(v) ? v : def);
     const bool = (v, def) => (typeof v === 'boolean' ? v : def);
+    const legacy = Object.keys(LEGACY_DEFAULT_STYLES).some((k) => s[k] !== undefined) && s.outlineStyle === undefined;
+    if (legacy) {
+      const l = LEGACY_DEFAULT_STYLES;
+      const untouched = str(s.textColor, l.textColor).toLowerCase() === l.textColor &&
+        str(s.backgroundColor, l.backgroundColor).toLowerCase() === l.backgroundColor &&
+        Math.abs(num(s.backgroundOpacity, l.backgroundOpacity) - l.backgroundOpacity) < 0.001 &&
+        bool(s.outlineEnabled, l.outlineEnabled) === l.outlineEnabled &&
+        str(s.outlineColor, l.outlineColor).toLowerCase() === l.outlineColor &&
+        str(s.fontFamily, l.fontFamily) === l.fontFamily &&
+        Math.abs(num(s.lineHeight, l.lineHeight) - l.lineHeight) < 0.001 &&
+        bool(s.boldEnabled, l.boldEnabled) === l.boldEnabled;
+      if (untouched) return d;
+    }
     return {
       textColor: str(s.textColor, d.textColor),
       backgroundColor: str(s.backgroundColor, d.backgroundColor),
       backgroundOpacity: num(s.backgroundOpacity, d.backgroundOpacity),
       outlineEnabled: bool(s.outlineEnabled, d.outlineEnabled),
       outlineColor: str(s.outlineColor, d.outlineColor),
+      outlineStyle: legacy ? 'hard' : (s.outlineStyle === 'hard' || s.outlineStyle === 'soft' ? s.outlineStyle : d.outlineStyle),
       fontFamily: str(s.fontFamily, d.fontFamily),
       lineHeight: num(s.lineHeight, d.lineHeight),
       boldEnabled: bool(s.boldEnabled, d.boldEnabled)
@@ -599,6 +635,7 @@
     CUSTOM_CONSENT_PREFIX: CUSTOM_CONSENT_PREFIX,
     defaultStyles: defaultStyles,
     normalizeStyles: normalizeStyles,
+    LEGACY_DEFAULT_STYLES: LEGACY_DEFAULT_STYLES,
     defaultCloud: defaultCloud,
     normalizeCloud: normalizeCloud,
     normalizeProvider: normalizeProvider,

@@ -276,3 +276,77 @@ test('module constants and hosted helpers', () => {
   assert.equal(typeof sig, 'object');
   assert.equal(typeof sig.hasWindowSignals, 'boolean');
 });
+
+// ---------------------------------------------------------------------------
+// outlineShadow
+// ---------------------------------------------------------------------------
+test('outlineShadow: soft is blurred layers in em in the outline colour, no hard offsets', () => {
+  const soft = MS.outlineShadow(true, '#102030', 'soft');
+  const layers = soft.split(/,\s*(?=0 )/);
+  assert.ok(layers.length >= 3, soft);
+  for (const layer of layers) {
+    assert.match(layer, /^0 [\d.]+(em)? [\d.]+em rgba\(16, 32, 48, [\d.]+\)$/, layer);
+  }
+  assert.doesNotMatch(soft, /px/);
+  // Anything that isn't 'hard' is the soft default, including a missing value.
+  assert.equal(MS.outlineShadow(true, '#102030'), soft);
+  assert.equal(MS.outlineShadow(true, '#102030', 'glow'), soft);
+});
+
+test('outlineShadow: hard is the crisp 1px outline, none when switched off', () => {
+  assert.equal(MS.outlineShadow(true, '#000000', 'hard'), '-1px -1px 0 #000000, 1px -1px 0 #000000, -1px 1px 0 #000000, 1px 1px 0 #000000');
+  assert.equal(MS.outlineShadow(false, '#000000', 'soft'), 'none');
+  assert.equal(MS.outlineShadow(false, '#000000', 'hard'), 'none');
+});
+
+test('DEFAULT_STYLES: no box behind the text and a soft outline, like Netflix', () => {
+  assert.equal(MS.DEFAULT_STYLES.backgroundOpacity, 0);
+  assert.equal(MS.DEFAULT_STYLES.outlineStyle, 'soft');
+  assert.equal(MS.DEFAULT_STYLES.outlineEnabled, true);
+});
+
+// ---------------------------------------------------------------------------
+// pickSpeechVoice (生詞本 pronunciation)
+// ---------------------------------------------------------------------------
+const MAC_VOICES = [
+  { name: 'Albert', lang: 'en-US', localService: true },
+  { name: 'Bad News', lang: 'en-US', localService: true },
+  { name: 'Eddy (English (US))', lang: 'en-US', localService: true },
+  { name: 'Samantha', lang: 'en-US', localService: true, default: true },
+  { name: 'Daniel', lang: 'en-GB', localService: true },
+  { name: 'Ava (Premium)', lang: 'en-US', localService: true },
+  { name: 'Google US English', lang: 'en-US', localService: false },
+  { name: 'Google UK English Female', lang: 'en-GB', localService: false },
+  { name: 'Mei-Jia', lang: 'zh-TW', localService: true }
+];
+
+test('pickSpeechVoice: a Premium voice beats Google and plain voices; never a novelty voice', () => {
+  assert.equal(MS.pickSpeechVoice(MAC_VOICES, 'en-US').name, 'Ava (Premium)');
+  const noPremium = MAC_VOICES.filter((v) => !/Premium/.test(v.name));
+  assert.equal(MS.pickSpeechVoice(noPremium, 'en-US').name, 'Google US English');
+  const plain = noPremium.filter((v) => !/^Google/.test(v.name));
+  assert.equal(MS.pickSpeechVoice(plain, 'en-US').name, 'Samantha', 'not Albert, Bad News or Eddy');
+  const onlyNovelty = MAC_VOICES.filter((v) => ['Albert', 'Bad News', 'Eddy (English (US))'].includes(v.name));
+  assert.equal(MS.pickSpeechVoice(onlyNovelty, 'en-US'), null);
+});
+
+test('pickSpeechVoice: exact accent first, then any English; underscores and case in lang are fine', () => {
+  assert.equal(MS.pickSpeechVoice(MAC_VOICES, 'en-GB').name, 'Google UK English Female');
+  assert.equal(MS.pickSpeechVoice(MAC_VOICES.filter((v) => !/^Google/.test(v.name)), 'en-GB').name, 'Daniel');
+  assert.equal(MS.pickSpeechVoice([{ name: 'Karen', lang: 'en_AU' }, { name: 'Mei-Jia', lang: 'zh-TW' }], 'en-GB').name, 'Karen');
+  assert.equal(MS.pickSpeechVoice([{ name: 'Mei-Jia', lang: 'zh-TW' }], 'en-US'), null);
+  assert.equal(MS.pickSpeechVoice([], 'en-US'), null);
+  assert.equal(MS.pickSpeechVoice(undefined, 'en-US'), null);
+  // Windows Edge neural voices
+  const edge = [{ name: 'Microsoft David - English (United States)', lang: 'en-US' },
+    { name: 'Microsoft Aria Online (Natural) - English (United States)', lang: 'en-US' }];
+  assert.match(MS.pickSpeechVoice(edge, 'en-US').name, /Aria/);
+});
+
+test('isNaturalVoice / isNoveltyVoice', () => {
+  assert.equal(MS.isNaturalVoice({ name: 'Ava (Enhanced)' }), true);
+  assert.equal(MS.isNaturalVoice({ name: 'Google US English' }), true);
+  assert.equal(MS.isNaturalVoice({ name: 'Samantha' }), false);
+  assert.equal(MS.isNoveltyVoice({ name: 'Grandma (English (US))' }), true);
+  assert.equal(MS.isNoveltyVoice({ name: 'Samantha' }), false);
+});

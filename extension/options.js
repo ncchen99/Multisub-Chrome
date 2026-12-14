@@ -24,9 +24,17 @@ const FONT_OPTIONS = [
 
 const STYLE_PRESETS = [
   {
+    id: 'netflix',
+    name: 'Netflix 原生',
+    styles: Object.assign({}, MS.DEFAULT_STYLES)
+  },
+  {
     id: 'classic',
     name: '經典雙語',
-    styles: Object.assign({}, MS.DEFAULT_STYLES)
+    styles: Object.assign({}, MS.DEFAULT_STYLES, {
+      backgroundOpacity: 0.5,
+      outlineStyle: 'hard'
+    })
   },
   {
     id: 'minimal',
@@ -37,6 +45,7 @@ const STYLE_PRESETS = [
       backgroundOpacity: 0,
       outlineEnabled: true,
       outlineColor: '#000000',
+      outlineStyle: 'hard',
       fontFamily: FONT_OPTIONS[1].css,
       lineHeight: 1.3,
       boldEnabled: false
@@ -51,6 +60,7 @@ const STYLE_PRESETS = [
       backgroundOpacity: 0.65,
       outlineEnabled: true,
       outlineColor: '#000000',
+      outlineStyle: 'hard',
       fontFamily: FONT_OPTIONS[2].css,
       lineHeight: 1.4,
       boldEnabled: false
@@ -65,6 +75,7 @@ const STYLE_PRESETS = [
       backgroundOpacity: 0.8,
       outlineEnabled: true,
       outlineColor: '#000000',
+      outlineStyle: 'hard',
       fontFamily: FONT_OPTIONS[1].css,
       lineHeight: 1.45,
       boldEnabled: true
@@ -801,13 +812,9 @@ function hexToRgba(hex, alpha) {
   return 'rgba(' + r + ', ' + g + ', ' + b + ', ' + alpha + ')';
 }
 
-function buildOutlineShadow(color) {
-  return [
-    '-1px -1px 0 ' + color, '0 -1px 0 ' + color, '1px -1px 0 ' + color,
-    '-1px 0 0 ' + color, '1px 0 0 ' + color,
-    '-1px 1px 0 ' + color, '0 1px 0 ' + color, '1px 1px 0 ' + color,
-    '0 2px 4px rgba(0, 0, 0, 0.7)'
-  ].join(', ');
+// The same text-shadow the overlay draws, so the previews match it.
+function buildOutlineShadow(s) {
+  return MS.outlineShadow(s.outlineEnabled, s.outlineColor, s.outlineStyle);
 }
 
 function stylesMatchPreset(a, b) {
@@ -816,6 +823,7 @@ function stylesMatchPreset(a, b) {
     Math.abs(Number(a.backgroundOpacity) - Number(b.backgroundOpacity)) < 0.01 &&
     !!a.outlineEnabled === !!b.outlineEnabled &&
     a.outlineColor.toLowerCase() === b.outlineColor.toLowerCase() &&
+    (a.outlineStyle || 'soft') === (b.outlineStyle || 'soft') &&
     a.fontFamily === b.fontFamily &&
     Math.abs(Number(a.lineHeight) - Number(b.lineHeight)) < 0.01 &&
     !!a.boldEnabled === !!b.boldEnabled;
@@ -831,7 +839,7 @@ function buildStylePresets() {
 
     const swatch = el('div', 'preset-swatch');
     const bg = hexToRgba(preset.styles.backgroundColor, preset.styles.backgroundOpacity);
-    const shadow = preset.styles.outlineEnabled ? buildOutlineShadow(preset.styles.outlineColor) : 'none';
+    const shadow = buildOutlineShadow(preset.styles);
     for (const sample of ['Hello world', '雙語字幕預覽']) {
       const line = el('span', 'preset-swatch-line', sample);
       line.style.color = preset.styles.textColor;
@@ -873,6 +881,8 @@ function renderStyleControls() {
   $('styleOutlineColor').value = s.outlineColor;
   $('styleOutlineColor').disabled = !s.outlineEnabled;
   $('styleOutlineColorHex').textContent = s.outlineColor.toUpperCase();
+  $('styleOutlineStyle').value = s.outlineStyle === 'hard' ? 'hard' : 'soft';
+  $('styleOutlineStyle').disabled = !s.outlineEnabled;
   renderStylePreview();
   updateActivePresetCard();
 }
@@ -880,7 +890,7 @@ function renderStyleControls() {
 function renderStylePreview() {
   const s = state.styles;
   const bg = hexToRgba(s.backgroundColor, s.backgroundOpacity);
-  const shadow = s.outlineEnabled ? buildOutlineShadow(s.outlineColor) : 'none';
+  const shadow = buildOutlineShadow(s);
   for (const node of [$('previewLinePrimary'), $('previewLineSecond')]) {
     node.style.color = s.textColor;
     node.style.backgroundColor = bg;
@@ -904,21 +914,53 @@ function updateStyle(patch) {
 // ---------------------------------------------------------------------------
 // Vocabulary Book (生詞本)
 // ---------------------------------------------------------------------------
-function speakText(text) {
+// getVoices() is often empty until the browser fires 'voiceschanged'.
+function loadSpeechVoices() {
+  const synth = window.speechSynthesis;
+  const now = synth.getVoices() || [];
+  if (now.length) return Promise.resolve(now);
+  return new Promise((resolve) => {
+    const done = () => { synth.removeEventListener('voiceschanged', done); resolve(synth.getVoices() || []); };
+    synth.addEventListener('voiceschanged', done);
+    setTimeout(done, 1500);
+  });
+}
+
+async function speakText(text) {
   if (!text || typeof window.speechSynthesis === 'undefined') return;
   try {
     window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
     const accent = $('pronunciationAccent').value || 'en-US';
-    utter.lang = accent;
-    const voices = window.speechSynthesis.getVoices() || [];
-    const exact = voices.find((v) => v.lang && v.lang.toLowerCase() === accent.toLowerCase());
-    const fallback = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('en'));
-    if (exact) utter.voice = exact;
-    else if (fallback) utter.voice = fallback;
+    const voice = MS.pickSpeechVoice(await loadSpeechVoices(), accent);
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = voice ? voice.lang : accent;
+    if (voice) utter.voice = voice;
     utter.rate = 0.95;
     window.speechSynthesis.speak(utter);
   } catch (e) { /* ignore speech errors */ }
+}
+
+// Says which voice the 生詞本 uses and, when it isn't a natural-sounding one,
+// how to get one on this system.
+async function renderVoiceHint() {
+  const hint = $('voiceHint');
+  if (!hint || typeof window.speechSynthesis === 'undefined') return;
+  const accent = $('pronunciationAccent').value || 'en-US';
+  const voice = MS.pickSpeechVoice(await loadSpeechVoices(), accent);
+  if (!voice) {
+    hint.textContent = '這台電腦沒有英文語音，可以在系統的語音設定裡下載。';
+    hint.hidden = false;
+    return;
+  }
+  if (MS.isNaturalVoice(voice)) {
+    hint.hidden = true;
+    return;
+  }
+  const isMac = /Mac/i.test(navigator.platform || navigator.userAgent || '');
+  hint.textContent = '目前語音：' + voice.name + '。' + (isMac
+    ? '想要更自然的聲音，可以到「系統設定 › 輔助使用 › 朗讀內容 › 系統語音」下載英文的「進階」語音（例如 Ava 或 Zoe），然後重開 Chrome。'
+    : '想要更自然的聲音，可以在系統的語音設定裡下載英文的自然語音，然後重開瀏覽器。');
+  hint.hidden = false;
 }
 
 function episodeDisplayTitle(ep) {
@@ -1178,6 +1220,7 @@ function exportSelectedVocab(format) {
 }
 
 async function refreshVocab() {
+  renderVoiceHint();
   const [listRes, statusRes] = await Promise.all([
     send({ type: 'vocab-list' }),
     send({ type: 'vocab-statuses' })
@@ -1425,6 +1468,7 @@ function bindEvents() {
   $('styleBgOpacity').addEventListener('input', (e) => updateStyle({ backgroundOpacity: parseFloat(e.target.value) }));
   $('styleOutlineEnabled').addEventListener('change', (e) => updateStyle({ outlineEnabled: e.target.checked }));
   $('styleOutlineColor').addEventListener('input', (e) => updateStyle({ outlineColor: e.target.value }));
+  $('styleOutlineStyle').addEventListener('change', (e) => updateStyle({ outlineStyle: e.target.value }));
   $('resetStylesBtn').addEventListener('click', () => updateStyle(Object.assign({}, MS.DEFAULT_STYLES)));
 
   // Vocab
@@ -1519,3 +1563,8 @@ async function init() {
 }
 
 init();
+
+// The 生詞本's voice hint follows the 美式 / 英式 choice.
+if (document.getElementById('pronunciationAccent')) {
+  document.getElementById('pronunciationAccent').addEventListener('change', () => { renderVoiceHint(); });
+}

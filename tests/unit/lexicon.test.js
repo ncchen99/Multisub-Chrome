@@ -113,7 +113,8 @@ test('cefrLevel: listed words, inflections via the easiest lemma, unknown -> nul
   assert.equal(Lexicon.cefrLevel('stopped'), 'A1', 'doubled consonant via stop');
   assert.equal(Lexicon.cefrLevel('brought'), 'A1', 'irregular via bring');
   assert.equal(Lexicon.cefrLevel('sworn'), 'B1', 'irregular via swear');
-  assert.equal(Lexicon.cefrLevel('thought'), 'A2', 'listed form (noun) wins over the irregular lemma');
+  assert.equal(Lexicon.cefrLevel('thought'), 'A1', 'an irregular form gets the easier of its own level (noun, A2) and its base (think)');
+  assert.equal(Lexicon.cefrLevel('found'), 'A1', '"found" is listed as B2 (found a company), but is the past of find');
   assert.equal(Lexicon.cefrLevel('running'), 'A2', 'listed as written wins over lemma');
   assert.equal(Lexicon.cefrLevel('ominous'), null);
   assert.equal(Lexicon.cefrLookup('ominous'), undefined);
@@ -179,4 +180,60 @@ test('startsSentence', () => {
   assert.ok(Lexicon.startsSentence('\n — '));
   assert.ok(!Lexicon.startsSentence(', '));
   assert.ok(!Lexicon.startsSentence('\n'));
+});
+
+test('lemmaCandidates: -ying, -ves and -bly', () => {
+  assert.equal(Lexicon.lemmaCandidates('lying')[0], 'lie');
+  assert.ok(Lexicon.lemmaCandidates('crying').includes('cry'), 'still finds cry');
+  assert.ok(Lexicon.lemmaCandidates('wolves').includes('wolf'));
+  assert.ok(Lexicon.lemmaCandidates('knives').includes('knife'));
+  assert.ok(Lexicon.lemmaCandidates('terribly').includes('terrible'));
+});
+
+test('cefrLevel: common inflections no longer read as hard or unknown words', () => {
+  assert.equal(Lexicon.rank(Lexicon.cefrLevel('dying')) <= Lexicon.rank('A2'), true, 'die, not dye (B2): ' + Lexicon.cefrLevel('dying'));
+  assert.notEqual(Lexicon.cefrLevel('lying'), null);
+  assert.notEqual(Lexicon.cefrLevel('wolves'), null);
+});
+
+test('candidates: names at a sentence start, spoken forms and drawn-out words are not candidates', () => {
+  assert.deepEqual(Lexicon.candidates('Michael, I found it! It was lying under the couch.', 'B1'), []);
+  assert.deepEqual(Lexicon.candidates('Jessica said they were heading downtown.', 'B1'), []);
+  assert.deepEqual(Lexicon.candidates("I'm gonna tell her, okay? Gotta go. Wanna come?", 'B1'), []);
+  assert.deepEqual(Lexicon.candidates('Whoa, whoa. Hold on. You are dying?', 'B1'), []);
+  assert.deepEqual(Lexicon.candidates('Ahhhh! Nooooo! Shhhh.', 'B1'), []);
+  // A capitalised unlisted word that the line also writes in lower case is a word, not a name.
+  assert.deepEqual(Lexicon.candidates('Ominous, ominous sky.', 'B1'), ['Ominous']);
+  // Listed words at a sentence start are still judged by their level.
+  assert.deepEqual(Lexicon.candidates('Scrutinize everything.', 'B1'), ['Scrutinize']);
+  // Unlisted lower-case words of 5+ letters are still candidates.
+  assert.deepEqual(Lexicon.candidates('They demanded a ransom.', 'B1'), ['ransom']);
+});
+
+test('isKnownAtLevel: stopwords, spoken forms and words below the level are known; phrases never', () => {
+  assert.equal(Lexicon.isKnownAtLevel('leave', 'B1'), true);
+  assert.equal(Lexicon.isKnownAtLevel('Found', 'B1'), true);
+  assert.equal(Lexicon.isKnownAtLevel('gonna', 'B1'), true);
+  assert.equal(Lexicon.isKnownAtLevel('the', 'C1'), true);
+  assert.equal(Lexicon.isKnownAtLevel('reluctant', 'B1'), false, 'B2 word for a B1 learner');
+  assert.equal(Lexicon.isKnownAtLevel('laboratory', 'B1'), false, 'at the level is not below it');
+  assert.equal(Lexicon.isKnownAtLevel('laboratory', 'B2'), true);
+  assert.equal(Lexicon.isKnownAtLevel('figure out', 'C1'), false, 'phrases are left to the model');
+  assert.equal(Lexicon.isKnownAtLevel('ominous', 'C1'), false, 'unlisted words are left to the model');
+  assert.equal(Lexicon.isKnownAtLevel('', 'B1'), false);
+  assert.equal(Lexicon.isKnownAtLevel(null, 'B1'), false);
+});
+
+test('dropKnownPicks: removes only the glosses of known single words, line by line', () => {
+  const anns = [
+    [{ term: 'leave', gloss: '離開' }, { term: 'reluctant', gloss: '不情願' }],
+    [{ term: 'figure out', gloss: '弄清楚' }],
+    []
+  ];
+  assert.deepEqual(Lexicon.dropKnownPicks(anns, 'B1'), [
+    [{ term: 'reluctant', gloss: '不情願' }],
+    [{ term: 'figure out', gloss: '弄清楚' }],
+    []
+  ]);
+  assert.equal(Lexicon.dropKnownPicks(null, 'B1'), null);
 });
