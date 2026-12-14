@@ -85,12 +85,16 @@
   }
 
   /** True for voices that sound natural: Apple's Premium/Enhanced/Siri
-   *  voices, Microsoft's "Natural"/"Online" neural voices, Google's cloud
-   *  voices in Chrome. */
+   *  voices (including zh-TW/zh-CN localized tags), Microsoft's
+   *  "Natural"/"Online" neural voices, Google's cloud voices in Chrome. */
+  const PREMIUM_VOICE_RE = /\bPremium\b|(?:[（(]\s*(?:優質|优质|進階|进阶)\s*[）)])/i;
+  const ENHANCED_VOICE_RE = /\b(Enhanced|Siri)\b|(?:[（(]\s*(?:高品質|高品质|增強|增强)\s*[）)])/i;
+  const NEURAL_VOICE_RE = /\b(Natural|Neural|Online)\b|(?:[（(]\s*自然\s*[）)])/i;
+
   function isNaturalVoice(v) {
     const name = String((v && v.name) || '');
-    return /\b(Premium|Enhanced|Siri|Natural|Neural)\b/i.test(name) ||
-      /\bOnline\b/i.test(name) || /^Google\b/.test(name);
+    return PREMIUM_VOICE_RE.test(name) || ENHANCED_VOICE_RE.test(name) ||
+      NEURAL_VOICE_RE.test(name) || /^Google\b/.test(name);
   }
 
   function scoreVoice(v, lang) {
@@ -103,9 +107,9 @@
     else if (vl.split('-')[0] === primary) score = 40;
     else return -Infinity;
     const name = String(v.name || '');
-    if (/\b(Premium)\b/i.test(name)) score += 35;
-    else if (/\b(Enhanced|Siri)\b/i.test(name)) score += 30;
-    else if (/\b(Natural|Neural)\b/i.test(name) || /\bOnline\b/i.test(name)) score += 30;
+    if (PREMIUM_VOICE_RE.test(name)) score += 35;
+    else if (ENHANCED_VOICE_RE.test(name)) score += 30;
+    else if (NEURAL_VOICE_RE.test(name)) score += 30;
     else if (/^Google\b/.test(name)) score += 20;
     if (v.default) score += 1;
     return score;

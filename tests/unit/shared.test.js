@@ -345,8 +345,19 @@ test('pickSpeechVoice: exact accent first, then any English; underscores and cas
 
 test('isNaturalVoice / isNoveltyVoice', () => {
   assert.equal(MS.isNaturalVoice({ name: 'Ava (Enhanced)' }), true);
+  assert.equal(MS.isNaturalVoice({ name: 'Ava (優質)' }), true);
+  assert.equal(MS.isNaturalVoice({ name: 'Zoe (高品質)' }), true);
   assert.equal(MS.isNaturalVoice({ name: 'Google US English' }), true);
   assert.equal(MS.isNaturalVoice({ name: 'Samantha' }), false);
   assert.equal(MS.isNoveltyVoice({ name: 'Grandma (English (US))' }), true);
+  assert.equal(MS.isNoveltyVoice({ name: 'Eddy (英文（美國）)' }), true);
   assert.equal(MS.isNoveltyVoice({ name: 'Samantha' }), false);
+  // Localized macOS Premium/Enhanced voice still beats Google cloud voice.
+  assert.equal(
+    MS.pickSpeechVoice([
+      { name: 'Google US English', lang: 'en-US' },
+      { name: 'Ava (優質)', lang: 'en-US' }
+    ], 'en-US').name,
+    'Ava (優質)'
+  );
 });
