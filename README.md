@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://chromewebstore.google.com/detail/multisub/hcnghmmhpelilcegegddhklajlgdmcfm"><img src="https://img.shields.io/badge/Chrome_線上應用程式商店-加到_Chrome-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white" alt="在 Chrome 線上應用程式商店下載 MultiSub"></a>
+  <a href="https://chromewebstore.google.com/detail/hcnghmmhpelilcegegddhklajlgdmcfm"><img src="https://developer.chrome.com/static/docs/webstore/branding/image/iNEddTyWiMfLSwFD6qGq.png" height="58" alt="Available in the Chrome Web Store"></a>
 </p>
 
 <p align="center">
@@ -102,7 +102,9 @@
 ### 1. Chrome 線上應用程式商店（推薦）
 MultiSub 已在 2026 年 12 月 12 日於 Chrome 線上應用程式商店公開上架，到 [MultiSub 的商店頁面](https://chromewebstore.google.com/detail/multisub/hcnghmmhpelilcegegddhklajlgdmcfm) 按「加到 Chrome」就能安裝，之後的版本會自動更新。
 
-[![在 Chrome 線上應用程式商店下載 MultiSub](https://img.shields.io/badge/Chrome_線上應用程式商店-加到_Chrome-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/multisub/hcnghmmhpelilcegegddhklajlgdmcfm)
+<p>
+  <a href="https://chromewebstore.google.com/detail/hcnghmmhpelilcegegddhklajlgdmcfm"><img src="https://developer.chrome.com/static/docs/webstore/branding/image/iNEddTyWiMfLSwFD6qGq.png" height="58" alt="Available in the Chrome Web Store"></a>
+</p>
 
 商店上的版本要等 Google 審核通過才會更新，可能比這個 repo 的原始碼晚幾天。
 
