@@ -410,8 +410,8 @@
         }
       } catch (e) {
         if (CloudLLM.isAbortError(e)) throw e;
-        // A rejected key or exhausted daily quota fails every segment the same way: stop now.
-        if (e && (e.kind === 'authFailed' || e.code === 'auth-failed' || e.code === 'quota-exceeded')) throw e;
+        // A rejected key, an exhausted daily quota or an unsupported region fails every segment the same way: stop now.
+        if (e && (e.kind === 'authFailed' || e.code === 'auth-failed' || e.code === 'quota-exceeded' || e.code === 'region-unsupported')) throw e;
         lastError = e;
         entries = [];
       }

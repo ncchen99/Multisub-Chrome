@@ -17,7 +17,8 @@
 //     the episode. Netflix has used both paths over time.
 //  3. Report the subtitle and audio tracks selected in Netflix's player.
 //  4. On request from the content script, fetch a track, parse it into cues
-//     [{start, end, text}], and post them back via window.postMessage.
+//     [{start, end, text}] (plus `pos`, `reordered`: see mergeCues), and post
+//     them back via window.postMessage.
 //
 // The messages between this file and content.js are a protocol between
 // versions. Only the first copy of this file runs in a page (the
@@ -357,7 +358,8 @@
       // `cleaned`: every cue's text went through cleanText(). content.js
       // cleans cues from an inject.js that doesn't say so (one from before
       // this field, whose TTML parser left direction marks in).
-      post({ type: 'cues', movieId: movieId, trackId: trackId, purpose: purpose, cues: cues, cleaned: true });
+      // `ordered`: lines shown together are in top-to-bottom order (mergeCues).
+      post({ type: 'cues', movieId: movieId, trackId: trackId, purpose: purpose, cues: cues, cleaned: true, ordered: true });
     } catch (e) {
       dbg('fetchTrack error:', e && e.message);
       // The URL may have expired. Forget what was posted, so the next
@@ -443,32 +445,183 @@
       .replace(/[ \t]*\n[ \t]*/g, '\n').trim();
   }
 
+  // A subtitle can come as several cues with the same timing, each placed on
+  // its own line (one <p> per line in some of Netflix's TTML, say). Which of
+  // them comes first in the file says nothing about where it shows, so each
+  // cue carries `pos`: where its first line sits, in % of the video's height
+  // from the top, or null when the file doesn't say. A merged group is
+  // ordered top to bottom by it; a cue the file doesn't place goes where
+  // players put it, on the bottom line. With no position at all the group
+  // keeps the file's order.
+  //
+  // What content.js gets besides the text (both optional, see the protocol
+  // note at the top): `pos`, to order cues that overlap without sharing their
+  // timing, and `reordered`, true when the lines are not the ones, or not in
+  // the order, that versions before this ordering produced (an AI translation
+  // cached for that cue then no longer matches it).
+  const LINE_HEIGHT = 5.33; // one line of a Netflix subtitle
+  const BOTTOM_LINE = 100 - LINE_HEIGHT;
+
   function mergeCues(cues) {
-    cues.sort((a, b) => a.start - b.start || a.end - b.end);
-    const out = [];
+    cues.forEach((c, i) => { c.seq = i; });
+    cues.sort((a, b) => a.start - b.start || a.end - b.end || a.seq - b.seq);
+    const groups = [];
     for (const c of cues) {
-      const prev = out[out.length - 1];
-      if (prev && Math.abs(prev.start - c.start) < 0.02 && Math.abs(prev.end - c.end) < 0.02) {
-        if (prev.text !== c.text && !prev.text.includes(c.text)) prev.text += '\n' + c.text;
-      } else {
-        out.push({ start: c.start, end: c.end, text: c.text });
-      }
+      const group = groups[groups.length - 1];
+      const head = group && group[0];
+      if (head && Math.abs(head.start - c.start) < 0.02 && Math.abs(head.end - c.end) < 0.02) group.push(c);
+      else groups.push([c]);
     }
-    return out;
+    return groups.map((group) => {
+      const cue = { start: group[0].start, end: group[0].end, text: '' };
+      const placed = group.filter((c) => c.pos != null);
+      const inFileOrder = group.map((c) => c.text);
+      if (placed.length) {
+        const at = (c) => (c.pos != null ? c.pos : BOTTOM_LINE);
+        group.sort((a, b) => at(a) - at(b) || a.seq - b.seq);
+        cue.pos = at(group[0]);
+      }
+      // A cue that only repeats lines already there is dropped. Whole lines:
+      // "No." is not a repeat of "-No, I swear."
+      const lines = [];
+      for (const c of group) {
+        const own = c.text.split('\n');
+        if (!own.every((line) => lines.includes(line))) lines.push(...own);
+      }
+      cue.text = lines.join('\n');
+      const before = inFileOrder.reduce((text, t) => (text.includes(t) ? text : text + '\n' + t));
+      if (cue.text !== before) cue.reordered = true;
+      return cue;
+    });
+  }
+
+  // `pos` of a WebVTT cue from its settings, or null. `line:N%` is measured
+  // from the top of the video, to the cue's top edge unless it says ",end" or
+  // ",center"; a plain number counts lines from the top or, negative, from
+  // the bottom (-1 is the last line). `line:auto` is the same as no setting.
+  // A cue without a line may name a REGION block instead.
+  function vttPosition(settings, regions) {
+    const m = /(?:^|\s)line:(-?\d+(?:\.\d+)?)(%?)(?:,(\w+))?(?=\s|$)/.exec(settings);
+    if (!m) {
+      const region = /(?:^|\s)region:(\S+)/.exec(settings);
+      return region && regions.has(region[1]) ? regions.get(region[1]) : null;
+    }
+    const n = parseFloat(m[1]);
+    if (!m[2]) return n >= 0 ? n * LINE_HEIGHT : 100 + n * LINE_HEIGHT;
+    return n - (m[3] === 'end' ? LINE_HEIGHT : m[3] === 'center' ? LINE_HEIGHT / 2 : 0);
+  }
+
+  // A REGION block: `lines` lines tall, its anchor point (regionanchor) on a
+  // point of the video (viewportanchor), its text at its bottom.
+  function addVttRegion(block, regions) {
+    const id = /(?:^|\s)id:(\S+)/.exec(block);
+    if (!id) return;
+    const y = (name) => {
+      const m = new RegExp('(?:^|\\s)' + name + ':[\\d.]+%,([\\d.]+)%').exec(block);
+      return m ? parseFloat(m[1]) : 100;
+    };
+    const lines = /(?:^|\s)lines:(\d+)/.exec(block);
+    const height = (lines ? +lines[1] : 3) * LINE_HEIGHT;
+    regions.set(id[1], y('viewportanchor') + (1 - y('regionanchor') / 100) * height - LINE_HEIGHT);
+  }
+
+  // Returns a function giving the `pos` of a <p> of this TTML document, or
+  // null. tts:origin, tts:extent and tts:displayAlign are read from wherever
+  // Netflix's files put them: on the <p> itself (older ones, whose regions
+  // hold no position), on its region (or the nearest ancestor's region), as
+  // the region's attributes, nested <style> elements or a style="id"
+  // reference, on an enclosing <div>/<body>, or as the document's <initial>
+  // values.
+  function ttmlPositions(doc) {
+    const tt = doc.documentElement;
+    const all = (name) => Array.from(doc.getElementsByTagNameNS('*', name));
+    // A styling attribute under any prefix (and any TTML version's namespace).
+    const attr = (node, ns, name) => {
+      for (const a of Array.from(node.attributes || [])) {
+        if (a.localName === name && (a.namespaceURI || '').endsWith(ns)) return a.value;
+      }
+      return node.getAttribute((ns === '#styling' ? 'tts:' : 'ttp:') + name) || '';
+    };
+    const byId = (name) => new Map(all(name).map((n) => [n.getAttribute('xml:id'), n]));
+    const styles = byId('style');
+    const regions = byId('region');
+    const initials = all('initial');
+
+    function own(node, name, depth) {
+      const direct = attr(node, '#styling', name);
+      if (direct) return direct;
+      if (depth > 4) return ''; // styles naming each other
+      if (node.localName === 'region') {
+        for (const child of Array.from(node.childNodes)) {
+          const v = child.localName === 'style' ? own(child, name, depth + 1) : '';
+          if (v) return v;
+        }
+      }
+      const refs = (node.getAttribute('style') || '').split(/\s+/).reverse();
+      for (const id of refs) {
+        const v = styles.has(id) ? own(styles.get(id), name, depth + 1) : '';
+        if (v) return v;
+      }
+      return '';
+    }
+
+    const rootHeight = parseFloat((/\S+\s+([\d.]+)px/.exec(attr(tt, '#styling', 'extent')) || [])[1]) || 720;
+    const rows = parseFloat((/\d+\s+(\d+)/.exec(attr(tt, '#parameter', 'cellResolution')) || [])[1]) || 15;
+    // The vertical half of an "x y" pair in % of the video's height, or null.
+    const vertical = (pair) => {
+      const m = /^\s*\S+\s+(-?[\d.]+)(%|rh|px|c)\s*$/.exec(pair);
+      const n = m ? parseFloat(m[1]) : NaN;
+      if (!isFinite(n)) return null;
+      return m[2] === 'px' ? n / rootHeight * 100 : m[2] === 'c' ? n / rows * 100 : n;
+    };
+
+    return (p) => {
+      const from = []; // nearest first
+      let region = null;
+      for (let n = p; n && n.nodeType === 1 && n !== tt; n = n.parentNode) {
+        from.push(n);
+        const id = region ? null : n.getAttribute('region');
+        if (id) {
+          region = id;
+          if (regions.has(id)) from.push(regions.get(id));
+        }
+      }
+      from.push(...initials);
+      const value = (name) => from.reduce((v, n) => v || own(n, name, 0), '');
+      const origin = vertical(value('origin'));
+      const extent = vertical(value('extent'));
+      const align = value('displayAlign');
+      if (origin == null && !align) return null;
+      const top = origin == null ? 0 : origin;
+      // Without an extent the region's bottom edge isn't known, unless the
+      // region is the whole video.
+      const height = extent != null ? extent : origin == null ? 100 : LINE_HEIGHT;
+      if (align === 'after') return top + height - LINE_HEIGHT;
+      if (align === 'center') return top + (height - LINE_HEIGHT) / 2;
+      return top;
+    };
   }
 
   function parseWebVTT(text) {
     const cues = [];
+    const regions = new Map();
     const lines = text.replace(/\r/g, '').split('\n');
     for (let i = 0; i < lines.length; i++) {
-      const m = lines[i].match(/^\s*([\d:.]+)\s+-->\s+([\d:.]+)/);
+      if (/^REGION\s*$/.test(lines[i])) {
+        const block = [];
+        for (i++; i < lines.length && lines[i].trim() !== ''; i++) block.push(lines[i]);
+        addVttRegion(block.join(' '), regions);
+        continue;
+      }
+      const m = lines[i].match(/^\s*([\d:.]+)\s+-->\s+([\d:.]+)(.*)$/);
       if (!m) continue;
       const start = clockTime(m[1]);
       const end = clockTime(m[2]);
+      const pos = vttPosition(m[3], regions);
       const buf = [];
       for (i++; i < lines.length && lines[i].trim() !== ''; i++) buf.push(lines[i]);
       const cueText = cleanText(buf.join('\n').replace(/<[^>]*>/g, ''));
-      if (cueText) cues.push({ start: start, end: end, text: cueText });
+      if (cueText) cues.push({ start: start, end: end, text: cueText, pos: pos });
     }
     return mergeCues(cues);
   }
@@ -486,8 +639,9 @@
       if (v.endsWith('s')) return parseFloat(v);
       return clockTime(v);
     };
+    const positionOf = ttmlPositions(doc);
     const cues = [];
-    const paragraphs = doc.getElementsByTagName('p');
+    const paragraphs = doc.getElementsByTagNameNS('*', 'p'); // whatever its prefix
     for (let i = 0; i < paragraphs.length; i++) {
       const p = paragraphs[i];
       const start = parseTime(p.getAttribute('begin'));
@@ -496,12 +650,12 @@
       (function walk(node) {
         for (const child of node.childNodes) {
           if (child.nodeType === 3) t += child.textContent;
-          else if (child.nodeName.toLowerCase() === 'br') t += '\n';
+          else if (child.localName === 'br') t += '\n';
           else walk(child);
         }
       })(p);
       t = cleanText(t.replace(/\s*\n\s*/g, '\n'));
-      if (t) cues.push({ start: start, end: end, text: t });
+      if (t) cues.push({ start: start, end: end, text: t, pos: positionOf(p) });
     }
     return mergeCues(cues);
   }

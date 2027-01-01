@@ -1,0 +1,33 @@
+WEBVTT
+
+NOTE Cues on screen together without sharing their timing: a sign over
+NOTE dialogue, a second speaker who starts half a second later; then a
+NOTE same-time pair. The lower line of each pair of speakers comes first.
+
+1
+00:00:01.000 --> 00:00:04.000 position:50.00%,middle align:middle size:80.00% line:84.67%
+&lrm;Where is he?
+
+2
+00:00:05.000 --> 00:00:09.000 position:50.00%,middle align:middle size:80.00% line:10.00%
+&lrm;NO ENTRY
+
+3
+00:00:06.000 --> 00:00:08.000 position:50.00%,middle align:middle size:80.00% line:84.67%
+&lrm;We can't go in there.
+
+4
+00:00:12.000 --> 00:00:15.000 position:50.00%,middle align:middle size:80.00% line:84.67%
+&lrm;-Wait for me!
+
+5
+00:00:12.500 --> 00:00:15.000 position:50.00%,middle align:middle size:80.00% line:79.33%
+&lrm;-Hurry up!
+
+6
+00:00:18.000 --> 00:00:21.000 position:50.00%,middle align:middle size:80.00% line:84.67%
+&lrm;-No.
+
+7
+00:00:18.000 --> 00:00:21.000 position:50.00%,middle align:middle size:80.00% line:79.33%
+&lrm;-Nobody heard it?

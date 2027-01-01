@@ -253,7 +253,7 @@
       const m = root.chrome && root.chrome.runtime && root.chrome.runtime.getManifest && root.chrome.runtime.getManifest();
       if (m && m.version) return String(m.version);
     } catch (e) { /* ignore */ }
-    return '1.1.3';
+    return '1.1.4';
   }
 
   function headerValue(h, name) {
@@ -553,6 +553,13 @@
           authRetried = true;
           await clearCachedToken();
           continue;
+        }
+
+        // No free AI in the user's country: sent as quota-exceeded (the code
+        // released versions stop at), told apart by `reason`. A code of its
+        // own from here on, so the page and the popup can say what it is.
+        if (json && json.reason === 'region-unsupported') {
+          throw new HostedLLMError('region-unsupported', '此地區不支援免費 AI，請改用自備金鑰。', { status: res.status });
         }
 
         // 429 quota-exceeded -> persist updated quota and stop immediately.

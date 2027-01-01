@@ -434,6 +434,18 @@ test('429 quota-exceeded: throws quota-exceeded immediately, updates cached quot
   assert.equal(cached.quota.used, 6);
 });
 
+test('429 quota-exceeded with reason region-unsupported: a code of its own, no retry, cached quota untouched', async () => {
+  const f = scriptedFetch(
+    registerOk('tok_region', SAMPLE_QUOTA),
+    fakeResponse(429, { ok: false, error: 'quota-exceeded', detail: '此地區不支援免費 AI，請改用自備金鑰（自己的 API Key）。', reason: 'region-unsupported' })
+  );
+  const { client } = makeClient({ fetchImpl: f });
+  await assert.rejects(client.translateLines({ movieId: 'ep99', lines: ['Hello'], targetLang: 'zh-TW' }),
+    (e) => e.code === 'region-unsupported' && e.detail === '此地區不支援免費 AI，請改用自備金鑰。' && !e.quota);
+  assert.equal(f.calls.length, 2, 'asked once');
+  assert.equal((await client.getCachedQuota()).quota.remaining, SAMPLE_QUOTA.remaining);
+});
+
 test('502 retries with backoff; 429 rate-limited is handed to the job runner with its Retry-After', async () => {
   const sleeps = [];
   const f = scriptedFetch(

@@ -184,7 +184,9 @@ function renderQuotaChip() {
   const banner = $('quotaExceededBanner');
   const eng = view.engine;
   const hosted = !!(eng && view.engineOk === true && eng.active === 'hosted' && !eng.needsConsent);
-  const pct = hosted ? quotaUsedPercent(view.quota) : null;
+  // No free AI in this country: nothing to meter, and no reset to wait for.
+  const region = hosted && !!(view.status && view.status.errorCode === 'region-unsupported');
+  const pct = hosted && !region ? quotaUsedPercent(view.quota) : null;
   meter.hidden = pct == null;
   if (pct != null) {
     $('quotaMeterText').textContent = '已用 ' + pct + '%';
@@ -195,9 +197,12 @@ function renderQuotaChip() {
     meter.classList.toggle('full', pct >= 100);
     meter.classList.toggle('low', pct >= 66 && pct < 100);
   }
-  const refused = hosted && !!(view.status && view.status.errorCode === 'quota-exceeded');
+  const refused = region || (hosted && !!(view.status && view.status.errorCode === 'quota-exceeded'));
   banner.hidden = !refused;
-  if (refused) $('quotaExceededText').textContent = '今日免費額度已用完' + resetTimeText(view.quota) + '。';
+  if (refused) {
+    $('quotaExceededText').textContent = region ? MS.errorText('region-unsupported') + '。'
+      : '今日免費額度已用完' + resetTimeText(view.quota) + '。';
+  }
 }
 
 function resetTimeText(q) {
@@ -284,14 +289,14 @@ function renderStatus() {
     case 'fallback':
       if (settings.mode === 'netflix') {
         setStatus('沒抓到字幕，請重新整理頁面', 'err', { label: '重新整理', run: reloadNetflixTab });
-      } else if (st.errorCode && st.errorCode !== 'quota-exceeded') {
+      } else if (st.errorCode && !['quota-exceeded', 'region-unsupported'].includes(st.errorCode)) {
         setStatus(MS.errorText(st.errorCode), 'err');
       } else {
         setStatus('');
       }
       return;
     case 'error':
-      if (st.errorCode === 'quota-exceeded') {
+      if (st.errorCode === 'quota-exceeded' || st.errorCode === 'region-unsupported') {
         setStatus(''); // the quota alert says it
       } else if (st.errorCode === 'consent-required') {
         setStatus('使用內建 AI 前需要你的同意', 'err', { label: '前往同意', run: () => openOptionsAndClose('general') });
@@ -623,7 +628,8 @@ function organizeVocabErrorText(code, detail) {
     case 'open-failed': return '無法開啟生詞本頁面，請重試';
     case 'tab-unreachable': return '連不到 Netflix 分頁';
     case 'native-unavailable': return MS.errorText(code);
-    case 'quota-exceeded': return MS.errorText(code);
+    case 'quota-exceeded':
+    case 'region-unsupported': return MS.errorText(code);
     case 'engine-not-ready': return '還沒設定 AI 引擎。請先到設定頁設定好後' + again;
     case 'consent-required': return '使用免費 AI 前請先到設定頁同意，之後' + again;
     case 'rate-limited': return 'AI 請求太頻繁，等一分鐘再整理一次';

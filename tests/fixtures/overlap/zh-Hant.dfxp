@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<tt xmlns:tt="http://www.w3.org/ns/ttml" xmlns:ttp="http://www.w3.org/ns/ttml#parameter" xmlns:tts="http://www.w3.org/ns/ttml#styling" ttp:cellResolution="40 19" ttp:tickRate="10000000" ttp:timeBase="media" tts:extent="640px 480px" xmlns="http://www.w3.org/ns/ttml">
+<head>
+<ttp:profile use="http://netflix.com/ttml/profile/dfxp-ls-sdh"/>
+<styling><style tts:color="white" tts:fontSize="100%" xml:id="style0"/></styling>
+<!-- Laid out like Netflix's older dfxp-ls-sdh files: the position is on each
+     <p>, the regions have none. -->
+<layout>
+<region xml:id="region_00"><style tts:textAlign="left"/><style tts:displayAlign="center"/></region>
+<region xml:id="region_01"><style tts:textAlign="left"/><style tts:displayAlign="center"/></region>
+</layout>
+</head>
+<body style="style0">
+<div xml:space="preserve">
+<p begin="10000000t" end="40000000t" region="region_01" tts:extent="60.00% 5.33%" tts:origin="17.50% 84.62%" xml:id="subtitle0">他在哪裡？</p>
+<p begin="50000000t" end="90000000t" region="region_00" tts:extent="60.00% 5.33%" tts:origin="17.50% 10.00%" xml:id="subtitle1">禁止進入</p>
+<p begin="60000000t" end="80000000t" region="region_01" tts:extent="60.00% 5.33%" tts:origin="17.50% 84.62%" xml:id="subtitle2">我們不能進去。</p>
+<p begin="120000000t" end="150000000t" region="region_01" tts:extent="60.00% 5.33%" tts:origin="17.50% 84.62%" xml:id="subtitle3">－等等我！</p>
+<p begin="125000000t" end="150000000t" region="region_00" tts:extent="60.00% 5.33%" tts:origin="17.50% 79.29%" xml:id="subtitle4">－快一點！</p>
+<p begin="180000000t" end="210000000t" region="region_01" tts:extent="60.00% 5.33%" tts:origin="17.50% 84.62%" xml:id="subtitle5">－沒有。</p>
+<p begin="180000000t" end="210000000t" region="region_00" tts:extent="60.00% 5.33%" tts:origin="17.50% 79.29%" xml:id="subtitle6">－沒人聽到嗎？</p>
+</div>
+</body>
+</tt>

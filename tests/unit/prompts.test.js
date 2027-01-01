@@ -11,7 +11,7 @@ const ZH = 'Traditional Chinese (Taiwan)';
 test('systemPrompt names the language and the speaker-tag convention', () => {
   const s = P.systemPrompt(ZH);
   assert.match(s, /^You are a professional subtitle translator\. Translate movie\/TV subtitles into Traditional Chinese \(Taiwan\)\./);
-  assert.match(s, /\[達斯汀\] 你真的覺得她有病嗎？/);
+  assert.match(s, /\[托賓\] 你真的覺得那台舊鍋爐鬧鬼嗎？/);
   assert.match(s, /Output ONLY the translation/);
 });
 

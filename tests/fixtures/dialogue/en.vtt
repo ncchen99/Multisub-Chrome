@@ -1,0 +1,31 @@
+WEBVTT
+
+NOTE Made-up worst case for line order: two-speaker and two-line subtitles
+NOTE as one cue per line, same timing, each placed by its own line: setting,
+NOTE and the LOWER line (line:84.67%) listed FIRST. (Netflix's usual WebVTT has
+NOTE one cue per subtitle; one cue per line is known from its older TTML.)
+NOTE MultiSub must draw them top to bottom.
+
+1
+00:00:01.000 --> 00:00:04.000 position:50.00%,middle align:middle size:80.00% line:84.67%
+&lrm;Welcome back to the laboratory.
+
+2
+00:00:05.000 --> 00:00:08.000 position:50.00%,middle align:middle size:80.00% line:84.67%
+&lrm;-No, I swear.
+
+3
+00:00:05.000 --> 00:00:08.000 position:50.00%,middle align:middle size:80.00% line:79.33%
+&lrm;-Did you touch the machine?
+
+4
+00:00:09.000 --> 00:00:12.000 position:50.00%,middle align:middle size:80.00% line:84.67%
+&lrm;the instructions.
+
+5
+00:00:09.000 --> 00:00:12.000 position:50.00%,middle align:middle size:80.00% line:79.33%
+&lrm;Nobody understands
+
+6
+00:00:13.000 --> 00:00:16.000 position:50.00%,middle align:middle size:80.00% line:84.67%
+Stay calm.

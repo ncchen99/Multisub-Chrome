@@ -761,6 +761,35 @@ test('translate job over a port: progress + done, cached in storage, second run 
   assert.equal(bg.fetchCalls.length, 1, 'no second request');
 });
 
+test('a translation cached before lines were ordered top to bottom: only the reordered lines are asked for again', async () => {
+  const bg = loadBackground({
+    storage: readyStorage(),
+    api: (url, init, body) => {
+      const n = (body.messages[0].content.match(/^\d+\. /gm) || []).length;
+      return anthropicReply(Array.from({ length: n }, (_, i) => (i + 1) + '. 譯文' + (i + 1)).join('\n'));
+    }
+  });
+  const key = 'ms:92:zh-TW:en';
+  bg.storage.data.set(key, { v: 1, translations: ['甲', '下\n上'], savedAt: 1, targetLang: 'zh-TW', sourceLang: 'en' });
+  const ask = async (extra) => {
+    const port = bg.connect('multisub');
+    port.post(Object.assign({ type: 'job', kind: 'translate', movieId: '92', sourceLang: 'en', targetLang: 'zh-TW',
+      lines: ['a', 'up\ndown'], referenceLines: null, startIndex: 0 }, extra));
+    const done = await port.waitFor((m) => m.type === 'done');
+    await new Promise((r) => setTimeout(r, 20));
+    return { done, first: port.received.find((m) => m.type === 'progress').items };
+  };
+  assert.deepEqual((await ask({})).first, ['甲', '下\n上'], 'an older inject.js sends the old order, which this cache fits');
+  assert.equal((await ask({ reordered: [] })).done.fromCache, true, 'nothing reordered in this episode');
+  assert.equal(bg.fetchCalls.length, 0);
+  assert.deepEqual((await ask({ reordered: [1] })).first, ['甲', null]);
+  assert.match(bg.storage.data.get(key).translations[1], /^譯文/);
+  assert.equal(bg.storage.data.get(key).ordered, true);
+  const calls = bg.fetchCalls.length;
+  assert.equal((await ask({ reordered: [1] })).done.fromCache, true, 'trusted from then on');
+  assert.equal(bg.fetchCalls.length, calls);
+});
+
 test('two tabs on the same episode share one running job', async () => {
   let release;
   const gate = new Promise((r) => { release = r; });
@@ -805,6 +834,7 @@ test('hosted handlers: register-signals, refresh-quota, hosted-test, usage-get, 
   const quota = { limit: 6, used: 1, remaining: 5, episodesLeft: 5, moviesLeft: 2, resetAt: '2026-12-13T00:00:00Z' };
   const exhausted = { limit: 6, used: 6, remaining: 0, episodesLeft: 0, moviesLeft: 0, resetAt: '2026-12-13T00:00:00Z' };
   let failQuota = false;
+  let failRegion = false;
 
   const bg = loadBackground({
     api: (url, init, body) => {
@@ -812,6 +842,7 @@ test('hosted handlers: register-signals, refresh-quota, hosted-test, usage-get, 
       if (url.endsWith('/v1/quota')) return fakeResponse(200, { ok: true, quota });
       if (url.endsWith('/v1/test')) return fakeResponse(200, { ok: true, latencyMs: 30, sample: '你好世界', model: 'hosted-fast', quota });
       if (url.endsWith('/v1/translate')) {
+        if (failRegion) return fakeResponse(429, { ok: false, error: 'quota-exceeded', detail: '此地區不支援免費 AI，請改用自備金鑰（自己的 API Key）。', reason: 'region-unsupported' });
         if (failQuota) return fakeResponse(429, { ok: false, error: 'quota-exceeded', detail: 'Daily limit', quota: exhausted });
         return fakeResponse(200, {
           ok: true,
@@ -878,6 +909,17 @@ test('hosted handlers: register-signals, refresh-quota, hosted-test, usage-get, 
   pQuota.post({ type: 'job', kind: 'translate', movieId: '99999999', targetLang: 'zh-TW', sourceLang: 'en', lines: ['Hi'] });
   const err = await pQuota.waitFor((m) => m.type === 'error');
   assert.equal(err.code, 'quota-exceeded');
+
+  // No free AI in this country: its own code all the way to the page, asked once.
+  const regionCalls = bg.fetchCalls.length;
+  failRegion = true;
+  const pRegion = bg.connect('multisub');
+  pRegion.post({ type: 'job', kind: 'translate', movieId: '99999998', targetLang: 'zh-TW', sourceLang: 'en', lines: ['Hi'] });
+  assert.equal((await pRegion.waitFor((m) => m.type === 'error')).code, 'region-unsupported');
+  const pLine = bg.connect('multisub');
+  pLine.post({ type: 'line', kind: 'translate', movieId: '99999998', targetLang: 'zh-TW', text: 'Hi' });
+  assert.equal((await pLine.waitFor((m) => m.type === 'line-result')).code, 'region-unsupported');
+  assert.equal(bg.fetchCalls.length, regionCalls + 2, 'one request each, no retries');
 
   // Switch from cloud back to hosted via engine-use-hosted
   const bgCloud = loadBackground({ storage: readyStorage() });

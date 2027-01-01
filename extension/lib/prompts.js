@@ -43,8 +43,8 @@
       'Preserve this convention in your output: keep the same bracket/dash format around the name (translated ' +
       'into ' + language + ' if you know its established form), then translate only the dialogue naturally after ' +
       'it. Do NOT restructure it into a narrated attribution with invented punctuation — the tag is a label, ' +
-      'not a sentence. For example, translating into Chinese: "[Dustin] You really think she\'s psycho?" should ' +
-      'become "[達斯汀] 你真的覺得她有病嗎？", never "塵氏：「你真的認為她是瘋子？」". ' +
+      'not a sentence. For example, translating into Chinese: "[Tobin] You really think the old boiler\'s haunted?" should ' +
+      'become "[托賓] 你真的覺得那台舊鍋爐鬧鬼嗎？", never "托氏：「你真的認為那個舊鍋爐是被鬼魂佔據的？」". ' +
       'Output ONLY the translation with no explanations, notes, or quotation marks beyond what\'s in the source.';
   }
 

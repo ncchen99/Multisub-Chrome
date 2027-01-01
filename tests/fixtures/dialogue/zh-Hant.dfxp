@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttp="http://www.w3.org/ns/ttml#parameter" xmlns:tts="http://www.w3.org/ns/ttml#styling" ttp:tickRate="10000000" xml:lang="zh-Hant">
+<head>
+<styling><style xml:id="style0" tts:fontSize="100%" tts:color="white"/></styling>
+<!-- Netflix-style TTML: each line of a two-line subtitle in its own <p> and
+     region, and the LOWER region's <p> listed FIRST. -->
+<layout>
+<region xml:id="bottom" tts:origin="10% 80%" tts:extent="80% 10%" tts:displayAlign="after"/>
+<region xml:id="top" tts:origin="10% 70%" tts:extent="80% 10%" tts:displayAlign="after"/>
+</layout>
+</head>
+<body>
+<div xml:space="preserve">
+<p begin="10000000t" end="40000000t" region="bottom" style="style0">歡迎回到實驗室。</p>
+<p begin="50000000t" end="80000000t" region="bottom" style="style0">－我發誓沒有。</p>
+<p begin="50000000t" end="80000000t" region="top" style="style0">－你碰了機器嗎？</p>
+<p begin="90000000t" end="120000000t" region="bottom" style="style0">這些說明。</p>
+<p begin="90000000t" end="120000000t" region="top" style="style0">沒有人看得懂</p>
+<p begin="130000000t" end="160000000t" region="bottom" style="style0">保持冷靜。</p>
+</div>
+</body>
+</tt>

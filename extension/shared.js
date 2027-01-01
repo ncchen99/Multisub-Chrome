@@ -261,6 +261,10 @@
     'model-not-ready': '這個 AI 引擎還不能用，請到 MultiSub 設定頁檢查設定',
     'auth-failed': 'API Key 無效或已過期，請到 MultiSub 設定頁重新貼上',
     'quota-exceeded': '今日免費 AI 額度已用完（每日 6 集劇集或 3 部電影），明天會自動重置，或到設定填入自己的 API Key 繼續使用',
+    // The built-in AI isn't offered in the user's country (the server sends it
+    // as 'quota-exceeded' with reason 'region-unsupported'). Waiting or asking
+    // again can't help; their own key does.
+    'region-unsupported': '此地區不支援免費 AI，請改用自備金鑰',
     // The service's short-term limit (per minute); background.js waits it
     // out and content.js asks again later, so this says no more than that.
     'rate-limited': 'AI 請求太頻繁，稍等一下會自動重試',
@@ -272,7 +276,7 @@
 
   // Errors that cannot be recovered by retrying other chunks in the same job.
   const FATAL_CODES = Object.freeze([
-    'auth-failed', 'provider-quota', 'engine-not-ready', 'consent-required', 'model-not-ready', 'native-unavailable', 'quota-exceeded'
+    'auth-failed', 'provider-quota', 'engine-not-ready', 'consent-required', 'model-not-ready', 'native-unavailable', 'quota-exceeded', 'region-unsupported'
   ]);
 
   const HOSTED_API_BASE = 'https://multisub-api.ncchen99.workers.dev';
@@ -566,6 +570,29 @@
     return -1;
   }
 
+  // Cues overlapping by less than this are timing slack, not two lines meant
+  // to be read together: the later one simply replaces the earlier.
+  const OVERLAP_MIN_SEC = 0.3;
+  const SHOWING_MAX = 3; // a file with broken end times must not fill the screen
+
+  // Every cue on screen at time t, as indices ordered top to bottom: the one
+  // findCueIndex() picks plus earlier ones still running beside it (a second
+  // speaker, a sign over dialogue), which Netflix shows together. Ordered by
+  // `pos` (see inject.js's mergeCues) when they all have one, else by start.
+  function showingCueIndexes(cues, t) {
+    const newest = findCueIndex(cues, t);
+    if (newest < 0) return [];
+    const out = [newest];
+    const maxEnd = maxEnds(cues);
+    for (let k = newest - 1; k >= 0 && t <= maxEnd[k] && out.length < SHOWING_MAX; k--) {
+      const c = cues[k];
+      if (t > c.end || Math.min(c.end, cues[newest].end) - cues[newest].start < OVERLAP_MIN_SEC) continue;
+      if (!out.some((i) => cues[i].text === c.text)) out.unshift(k);
+    }
+    if (out.every((i) => cues[i].pos != null)) out.sort((a, b) => cues[a].pos - cues[b].pos || a - b);
+    return out;
+  }
+
   // Index of the cue showing at time t or, between cues, the next one to
   // start; clamped to the last cue after the end. Searches on start times
   // (which are sorted) rather than end times (which aren't, see maxEnds).
@@ -825,6 +852,7 @@
     fixedChunks: fixedChunks,
     orderChunks: orderChunks,
     findCueIndex: findCueIndex,
+    showingCueIndexes: showingCueIndexes,
     cueIndexAtOrAfter: cueIndexAtOrAfter,
     cacheGroup: cacheGroup,
     translateKey: translateKey,

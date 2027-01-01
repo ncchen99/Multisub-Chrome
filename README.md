@@ -16,7 +16,7 @@
 <p align="center">
   <a href="https://chromewebstore.google.com/detail/multisub/hcnghmmhpelilcegegddhklajlgdmcfm"><img src="https://img.shields.io/chrome-web-store/v/hcnghmmhpelilcegegddhklajlgdmcfm?label=Chrome%20Web%20Store&logo=googlechrome&logoColor=white&color=4285F4" alt="Chrome Web Store 版本"></a>
   <a href="https://chromewebstore.google.com/detail/multisub/hcnghmmhpelilcegegddhklajlgdmcfm"><img src="https://img.shields.io/chrome-web-store/users/hcnghmmhpelilcegegddhklajlgdmcfm?label=users&color=4285F4" alt="Chrome Web Store 使用者數"></a>
-  <img src="https://img.shields.io/badge/Version-1.1.3-d81f2a" alt="Version 1.1.3">
+  <img src="https://img.shields.io/badge/Version-1.1.4-d81f2a" alt="Version 1.1.4">
   <img src="https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4?logo=googlechrome&logoColor=white" alt="Chrome Manifest V3">
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-555555" alt="Windows & macOS">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a>
@@ -40,6 +40,13 @@
 | **Netflix 雙語字幕**（預設） | 原文字幕 + Netflix 官方第二語言字幕，時間軸自動對齊貼合 | 不用（零額度消耗） |
 | **AI 翻譯雙語字幕** | 原文字幕 + AI 翻譯的第二語言字幕（支援 12 種語言），自動擷取集數專有名詞表 | 內建免費 AI 開箱即用（亦支援自備金鑰 / Ollama） |
 | **生字標註** | 只留原文字幕，依你的 CEFR 程度（A2–C1）在難字／片語後面加上簡短意思 | 內建免費 AI 開箱即用（亦支援自備金鑰 / Ollama） |
+
+### v1.1.4 修正
+
+- 好幾句字幕同時出現時，上下順序可能顛倒，現在會照畫面上的位置由上往下排。先前存下來的顛倒譯文會自動重新翻譯。
+- 兩個人搶話，或對白和畫面上的文字同時出現時，以前只會顯示最新的一句，現在會一起顯示。
+- 修正短句剛好和另一句的一部分相同時會消失，以及某些格式的字幕檔讀不到的問題。
+- 所在地區不支援免費 AI 時，會直接說明並引導改用自備金鑰，不再誤顯示「額度已用完」。
 
 ### v1.1.3 修正
 
@@ -131,7 +138,7 @@ ANTHROPIC_API_KEY="sk-ant-..." ./tests/run.sh --e2e
 # 重新產生 Lucide 圖示 sprite（需要本機的 lucide-static 套件，見腳本開頭說明）
 node scripts/build-icons.mjs <lucide-static/icons 資料夾>
 
-# 打包 Chrome Web Store 上架用 zip（輸出至 dist/multisub-chrome-v1.1.3.zip）
+# 打包 Chrome Web Store 上架用 zip（輸出至 dist/multisub-chrome-v1.1.4.zip）
 ./scripts/package.sh
 ```
 

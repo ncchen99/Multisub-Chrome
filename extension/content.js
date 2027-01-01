@@ -110,7 +110,7 @@
   // from Netflix gets this many more tries at the full track.
   const FALLBACK_RECOVERY_MAX = 2;
   // Errors that a different engine setup can fix: retry when it changes.
-  const ENGINE_FIXABLE_CODES = new Set(['engine-not-ready', 'model-not-ready', 'auth-failed', 'native-unavailable', 'quota-exceeded', 'provider-quota']);
+  const ENGINE_FIXABLE_CODES = new Set(['engine-not-ready', 'model-not-ready', 'auth-failed', 'native-unavailable', 'quota-exceeded', 'region-unsupported', 'provider-quota']);
   // Errors that may clear up by themselves: retry after a pause.
   const AUTO_RETRY_CODES = new Set(['rate-limited', 'network', 'provider-error', 'native-unavailable']);
 
@@ -383,6 +383,11 @@
     if (state.status === 'error' && ENGINE_FIXABLE_CODES.has(state.errorCode) &&
         (engineChanged || (nativeCameBack && state.errorCode === 'native-unavailable'))) {
       startPipeline();
+    } else if (engineChanged && state.errorCode === 'region-unsupported') {
+      // The same while reading lines from the page (onLineResult).
+      state.fallbackPausedUntil = 0;
+      state.errorHint = '';
+      state.errorCode = null;
     }
   }
 
@@ -521,6 +526,7 @@
     }
     if (msg.trackId !== state.activeTrackId) return; // superseded by a newer track switch
     state.cues = cuesFrom(msg);
+    state.cuesOrdered = msg.ordered === true;
     rebuildSnappedSecondCues();
     dbg('primary cues:', state.cues.length);
     if (!state.cues.length) { enableFallback('empty-track'); return; }
@@ -894,6 +900,12 @@
       startIndex: currentCueIndex()
     };
     if (kind === 'annotate') msg.level = settings.annotateLevel;
+    // Which lines an older version had in another order: background.js asks
+    // again for those it has cached from then. Left out with an inject.js
+    // from before that ordering, whose lines are still the old ones.
+    if (kind === 'translate' && state.cuesOrdered) {
+      msg.reordered = state.cues.reduce((out, c, i) => (c.reordered ? out.concat(i) : out), []);
+    }
     // Lines kept from earlier (restoreKept) stay on screen; the job's replay
     // from background.js's cache fills in the rest.
     state.job = { kind: kind, msg: msg, finished: false };
@@ -1138,7 +1150,46 @@
     return domSub.text;
   }
 
+  // Netflix draws each positioned part of a subtitle in its own absolutely
+  // placed .player-timedtext-text-container, and their DOM order need not be
+  // their order on screen. So with several boxes, each is read on its own and
+  // they are joined top to bottom (left to right on one row) by where they
+  // sit; boxes that can't be measured keep their DOM order.
   function walkDomSubtitle(container) {
+    const boxes = Array.from(container.querySelectorAll('.player-timedtext-text-container'));
+    if (boxes.length < 2 || boxes.some((b) => boxes.some((o) => o !== b && o.contains && o.contains(b)))) {
+      return tidyDomText(walkDomText(container));
+    }
+    const rects = measureHiddenSubtitle(boxes);
+    const placed = boxes.map((box, i) => ({ text: tidyDomText(walkDomText(box)), rect: rects[i], row: 0 }))
+      .filter((b) => b.text);
+    if (placed.every((b) => b.rect && b.rect.height > 0)) {
+      placed.sort((a, b) => a.rect.top - b.rect.top);
+      for (let i = 1; i < placed.length; i++) {
+        const gap = placed[i].rect.top - placed[i - 1].rect.top;
+        placed[i].row = placed[i - 1].row + (gap > placed[i - 1].rect.height / 2 ? 1 : 0);
+      }
+      placed.sort((a, b) => a.row - b.row || a.rect.left - b.rect.left);
+    }
+    return placed.map((b) => b.text).join('\n');
+  }
+
+  // The DOM fallback reads Netflix's subtitle while html.multisub-native-hidden
+  // keeps it at display:none, where every box measures 0. The class comes off
+  // just for the measurement: both changes happen in one task, so nothing is
+  // painted in between.
+  function measureHiddenSubtitle(boxes) {
+    const classes = document.documentElement.classList;
+    const hidden = classes.contains('multisub-native-hidden');
+    if (hidden) classes.remove('multisub-native-hidden');
+    try {
+      return boxes.map((b) => b.getBoundingClientRect());
+    } finally {
+      if (hidden) classes.add('multisub-native-hidden');
+    }
+  }
+
+  function walkDomText(container) {
     let out = '';
     (function walk(node) {
       for (const child of node.childNodes) {
@@ -1151,7 +1202,11 @@
         }
       }
     })(container);
-    return out.replace(/[ \t]*\n[ \t]*/g, '\n').replace(/\n{2,}/g, '\n').trim();
+    return out;
+  }
+
+  function tidyDomText(text) {
+    return text.replace(/[ \t]*\n[ \t]*/g, '\n').replace(/\n{2,}/g, '\n').trim();
   }
 
   function requestLine(kind, text) {
@@ -1187,7 +1242,9 @@
     if (msg.dropped) return;
     if (msg.code) {
       // Don't hammer a failing engine every 100 ms tick.
-      state.fallbackPausedUntil = Date.now() + FALLBACK_ERROR_PAUSE_MS;
+      // In an unsupported region every line would be refused: stop until the
+      // engine changes (onNativePing).
+      state.fallbackPausedUntil = msg.code === 'region-unsupported' ? Infinity : Date.now() + FALLBACK_ERROR_PAUSE_MS;
       state.errorCode = msg.code;
       state.errorHint = 'MultiSub：' + MS.errorText(msg.code);
       state.lastRenderedKey = null;
@@ -1401,7 +1458,7 @@
     overlayOriginal.style.display = frame.top ? 'flex' : 'none';
     overlayText.style.display = frame.bottom ? 'flex' : 'none';
     overlayHint.textContent = hint;
-    overlayHint.classList.toggle('multisub-hint-calm', state.errorCode === 'quota-exceeded');
+    overlayHint.classList.toggle('multisub-hint-calm', ['quota-exceeded', 'region-unsupported'].includes(state.errorCode));
     overlayHint.style.display = hint ? 'block' : 'none';
   }
 
@@ -1410,24 +1467,49 @@
   function cueFrame(t) {
     const mode = settings.mode;
     const merged = mergedLayout();
-    const idx = MS.findCueIndex(state.cues, t);
-    const original = idx >= 0 ? state.cues[idx].text || '' : '';
+    // Usually one cue; more when cues overlap without sharing their timing.
+    const showing = MS.showingCueIndexes(state.cues, t);
+    const original = showing.map((i) => state.cues[i].text || '').join('\n');
     if (mode === 'netflix') {
       // Paired boundaries within SNAP_MAX_DELTA_SEC are snapped to the primary
       // cue so both lines appear and disappear together; larger differences
       // keep their own timings so nothing is dropped or merged.
-      const j = state.secondState === 'ready' ? MS.findCueIndex(state.snappedSecondCues, t) : -1;
-      return { top: merged ? original : '', bottom: j >= 0 ? state.snappedSecondCues[j].text || '' : '', second: true };
+      const second = state.secondState === 'ready' ? MS.showingCueIndexes(state.snappedSecondCues, t) : [];
+      return {
+        top: merged ? original : '',
+        bottom: second.map((i) => state.snappedSecondCues[i].text || '').join('\n'),
+        second: true
+      };
     }
     if (state.status === 'passthrough') return { top: '', bottom: merged ? original : '' };
     if (mode === 'translate') {
-      const tr = idx >= 0 && typeof state.items[idx] === 'string' ? state.items[idx] : '';
+      // In the original's order; a line still being translated is left out.
+      const tr = showing.map((i) => state.items[i]).filter((x) => typeof x === 'string' && x).join('\n');
       return { top: merged ? original : '', bottom: tr, second: true };
     }
     // annotate: a cue whose annotations aren't ready shows the plain line.
-    if (idx < 0) return EMPTY_FRAME;
-    const allowed = Array.isArray(state.items[idx]) ? glossPlan()[idx] : null;
-    return { top: '', bottom: original, segments: annotatedSegments(original, allowed) };
+    if (!showing.length) return EMPTY_FRAME;
+    return { top: '', bottom: original, segments: showingSegments(showing, original) };
+  }
+
+  // annotatedSegments() for every cue on screen, one under the other. Each
+  // cue is matched on its own, so a gloss never lands in its neighbour.
+  function showingSegments(showing, original) {
+    const plan = glossPlan();
+    const allowed = (i) => (Array.isArray(state.items[i]) ? plan[i] : null);
+    if (showing.length === 1) return annotatedSegments(original, allowed(showing[0]));
+    const memo = state.segMemo;
+    if (memo && memo.text === original && memo.allowed === plan) return memo.segments;
+    let segments = [];
+    showing.forEach((i, n) => {
+      const text = state.cues[i].text || '';
+      const list = allowed(i);
+      if (n) segments.push({ text: '\n' });
+      segments = segments.concat(list && list.length ? MS.matchAnnotations(text, list) : [{ text: text }]);
+    });
+    if (!segments.some((s) => s.gloss != null)) segments = null;
+    state.segMemo = { text: original, allowed: plan, segments: segments };
+    return segments;
   }
 
   function fallbackFrame() {

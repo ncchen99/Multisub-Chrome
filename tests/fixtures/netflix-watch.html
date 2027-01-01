@@ -129,7 +129,7 @@
       const lines = text.replace(/\r/g, '').split('\n');
       const sec = (s) => s.split(':').reduce((acc, p) => acc * 60 + Number(p), 0);
       for (let i = 0; i < lines.length; i++) {
-        const m = lines[i].match(/^([\d:.]+)\s+-->\s+([\d:.]+)/);
+        const m = lines[i].match(/^([\d:.]+)\s+-->\s+([\d:.]+)(?:.*\sline:([\d.]+%))?/);
         if (!m) continue;
         const buf = [];
         for (i++; i < lines.length && lines[i].trim(); i++) {
@@ -137,26 +137,31 @@
           for (let k = 0; k < 2; k++) l = l.replace(/&amp;/gi, '&');
           buf.push(l.replace(/&[a-z0-9#]+;/gi, (e) => (e === '&#39;' ? "'" : '')));
         }
-        cues.push({ start: sec(m[1]), end: sec(m[2]), lines: buf });
+        cues.push({ start: sec(m[1]), end: sec(m[2]), line: m[3], lines: buf });
       }
     } catch (e) { state.events.push('native renderer: ' + e.message); }
-    let shown = null;
+    // Cues up together each get their own box where their line: puts them,
+    // in the file's order, which need not be top to bottom.
+    let shown = '';
     setInterval(function () {
       const t = video.currentTime;
-      const cue = cues.find((c) => t >= c.start && t < c.end) || null;
-      if (cue === shown) return;
-      shown = cue;
+      const up = cues.filter((c) => t >= c.start && t < c.end);
+      const key = up.map((c) => cues.indexOf(c)).join();
+      if (key === shown) return;
+      shown = key;
       box.textContent = '';
-      if (!cue) return;
-      const container = document.createElement('div');
-      container.className = 'player-timedtext-text-container';
-      cue.lines.forEach((l, i) => {
-        if (i) container.appendChild(document.createElement('br'));
-        const span = document.createElement('span');
-        span.textContent = l;
-        container.appendChild(span);
+      up.forEach((cue) => {
+        const container = document.createElement('div');
+        container.className = 'player-timedtext-text-container';
+        if (up.length > 1) container.style.cssText = 'position: fixed; left: 0; right: 0; top: ' + cue.line;
+        cue.lines.forEach((l, i) => {
+          if (i) container.appendChild(document.createElement('br'));
+          const span = document.createElement('span');
+          span.textContent = l;
+          container.appendChild(span);
+        });
+        box.appendChild(container);
       });
-      box.appendChild(container);
     }, 100);
   }
 })();

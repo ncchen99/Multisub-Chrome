@@ -1,4 +1,4 @@
-// Real Chrome end-to-end suite for MultiSub for Chrome v1.1.3.
+// Real Chrome end-to-end suite for MultiSub for Chrome v1.1.4.
 //
 //   node tests/e2e/chrome-e2e.test.mjs
 //
@@ -49,7 +49,7 @@ const VOCAB_MOVIE_ID = 'e2e-vocab-1';
 const SERIES = 'MultiSub E2E';
 const EXPECTED_SUPPORT_URL = 'https://buymeacoffee.com/ncchen';
 const SHOTS = process.env.E2E_SHOTS || '';
-const VERSION = '1.1.3';
+const VERSION = '1.1.4';
 
 // ---------------------------------------------------------------------------
 // Environment discovery
